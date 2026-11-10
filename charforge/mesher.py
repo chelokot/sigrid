@@ -1,0 +1,92 @@
+import bpy
+import numpy as np
+import pyopenvdb as vdb
+
+from . import sdf
+
+
+class GridField(sdf.Node):
+    def __init__(self, obj, voxel=0.003, half_width=30.0, margin=0.1):
+        co = _vertices(obj)
+        polys = [list(p.vertices) for p in obj.data.polygons]
+        tris = np.array([p for p in polys if len(p) == 3], np.uint32).reshape(-1, 3)
+        quads = np.array([p for p in polys if len(p) == 4], np.uint32).reshape(-1, 4)
+        grid = vdb.FloatGrid.createLevelSetFromPolygons(co, triangles=tris, quads=quads,
+                                                        transform=vdb.createLinearTransform(voxelSize=voxel),
+                                                        halfWidth=half_width)
+        self.voxel = voxel
+        self.origin = np.floor((co.min(0) - margin) / voxel).astype(int)
+        shape = np.ceil((co.max(0) + margin) / voxel).astype(int) - self.origin + 1
+        self.values = np.zeros(tuple(shape), np.float32)
+        grid.copyToArray(self.values, ijk=tuple(int(i) for i in self.origin))
+
+    def eval(self, p):
+        g = p / self.voxel - self.origin
+        hi = np.array(self.values.shape) - 1.001
+        g = np.clip(g, 0, hi)
+        i = g.astype(int)
+        f = g - i
+        v = self.values
+        out = 0.0
+        for dx in (0, 1):
+            for dy in (0, 1):
+                for dz in (0, 1):
+                    w = (f[:, 0] if dx else 1 - f[:, 0]) * (f[:, 1] if dy else 1 - f[:, 1]) * (f[:, 2] if dz else 1 - f[:, 2])
+                    out = out + w * v[i[:, 0] + dx, i[:, 1] + dy, i[:, 2] + dz]
+        return out
+
+
+def _vertices(obj):
+    co = np.empty(len(obj.data.vertices) * 3)
+    obj.data.vertices.foreach_get("co", co)
+    return co.reshape(-1, 3)
+
+
+def vertex_normals(obj):
+    obj.data.update()
+    normals = np.empty(len(obj.data.vertices) * 3)
+    obj.data.vertices.foreach_get("normal", normals)
+    return normals.reshape(-1, 3)
+
+
+def _set_vertices(obj, co):
+    obj.data.vertices.foreach_set("co", np.asarray(co, float).ravel())
+    obj.data.update()
+
+
+def select(objects):
+    for other in bpy.context.selected_objects:
+        other.select_set(False)
+    for obj in objects:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = objects[0]
+
+
+def soften(obj, facets):
+    mesh = obj.data
+    corners = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", corners)
+    sizes = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("loop_total", sizes)
+    faces = np.empty(len(mesh.polygons) * 3)
+    mesh.polygons.foreach_get("normal", faces)
+    facets = facets[corners, None]
+    blended = (1 - facets) * vertex_normals(obj)[corners] + facets * np.repeat(faces.reshape(-1, 3), sizes, 0)
+    mesh.polygons.foreach_set("use_smooth", np.ones(len(mesh.polygons), bool))
+    mesh.normals_split_custom_set((blended / np.linalg.norm(blended, axis=1, keepdims=True)).tolist())
+
+
+def decimate(obj, ratio, keep):
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    for face in bm.faces:
+        face.select = not any(keep[v.index] for v in face.verts)
+    bm.to_mesh(obj.data)
+    bm.free()
+    select([obj])
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.decimate(ratio=ratio, use_symmetry=True, symmetry_axis="X")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bpy.ops.object.mode_set(mode="OBJECT")
