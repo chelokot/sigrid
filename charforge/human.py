@@ -26,6 +26,10 @@ def _sided(targets):
 
 def create(char):
     body = HumanService.create_human(macro_detail_dict=char.MACRO, scale=0.1)
+    for key in body.data.shape_keys.key_blocks:
+        if "universal" in key.name and "-$yn-" in key.name:
+            key.slider_min, key.slider_max = -4.0, 4.0
+            key.value += char.MUSCLE_BOOST if "max$mu" in key.name else -char.MUSCLE_BOOST
     for name, weight in _sided(char.TARGETS):
         key = TargetService.load_target(body, os.path.join(TARGETS, name + ".target.gz"))
         key.slider_max = max(1.0, weight)

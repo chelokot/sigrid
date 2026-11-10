@@ -3,16 +3,16 @@ NAME = "sigrid"
 RIG = "game_engine_with_breast"
 
 MACRO = {"gender": 0.0, "age": 0.52, "muscle": 0.95, "weight": 0.5, "proportions": 1.0, "height": 0.6,
-         "cupsize": 0.78, "firmness": 0.8, "race": {"asian": 0.0, "caucasian": 1.0, "african": 0.0}}
+         "cupsize": 0.8, "firmness": 0.8, "race": {"asian": 0.0, "caucasian": 1.0, "african": 0.0}}
 
 TARGETS = {
-    "torso/measure-waist-circ-decr": 0.3, "torso/torso-scale-depth-incr": 0.3, "torso/torso-muscle-dorsi-incr": 0.2, "torso/torso-muscle-pectoral-incr": 0.1,
+    "torso/measure-waist-circ-decr": 0.3, "torso/torso-scale-depth-incr": 0.3, "torso/torso-muscle-pectoral-decr": 0.6,
     "stomach/stomach-tone-incr": 1.0, "pelvis/pelvis-tone-incr": 0.4, "buttocks/buttocks-volume-incr": 0.6,
     "hip/hip-scale-horiz-incr": 0.45,
-    "arms/l-upperarm-shoulder-muscle-incr": 0.45, "arms/l-upperarm-muscle-incr": 0.75, "arms/l-lowerarm-muscle-incr": 0.6,
+    "arms/l-upperarm-shoulder-muscle-incr": 0.3, "arms/l-upperarm-muscle-incr": 0.5, "arms/l-lowerarm-muscle-incr": 0.3,
     "torso/measure-shoulder-dist-decr": 0.25,
-    "legs/l-upperleg-muscle-incr": 1.0,
-    "legs/l-lowerleg-muscle-incr": 0.9, "legs/measure-calf-circ-incr": 0.35,
+    "legs/l-upperleg-muscle-incr": 1.0, "torso/torso-scale-vert-decr": 0.4,
+    "legs/l-lowerleg-muscle-incr": 0.5, "legs/measure-calf-circ-incr": 0.35,
     "eyes/l-eye-scale-incr": 0.15, "eyes/l-eye-height1-incr": 0.25, "eyes/l-eye-height2-incr": 0.15,
     "eyes/l-eye-height3-incr": 0.25, "eyes/l-eye-corner2-up": 0.4, "eyebrows/eyebrows-trans-down": 0.45,
     "nose/nose-scale-horiz-decr": 0.25, "nose/nose-point-up": 0.1, "nose/nose-width1-decr": 0.25, "nose/nose-greek-incr": 0.2,
@@ -22,51 +22,38 @@ TARGETS = {
     "cheek/l-cheek-bones-incr": 0.45, "head/head-oval": 0.6, "head/head-rectangular": 0.35, "head/head-scale-horiz-decr": 0.12, "head/head-scale-vert-incr": 0.2, "eyebrows/eyebrows-angle-down": 0.3, "mouth/mouth-angles-up": 0.15, "mouth/mouth-scale-horiz-incr": 0.1,
 }
 
-LOWPOLY = {"ratio": 0.72, "front_ratio": 0.88, "facets": 0.32, "smooth": {"breast": 0.65, "belly": 0.45, "spine": 0.35, "pelvis": 0.2, "head": -0.5},
+LOWPOLY = {"ratio": 0.3, "front_ratio": 0.45, "facets": 0.6, "smooth": {"breast": 0.65, "belly": 0.45, "spine": 0.35, "pelvis": 0.2, "head": -0.5},
            "keep": ("hand", "thumb", "index", "middle", "ring", "pinky", "foot", "ball", "breast"),
            "front": ("spine", "pelvis", "breast", "belly", "hip", "thigh", "calf", "upperarm", "lowerarm"), "crotch": 0.06}
 
 PARTS = {"Eye_L": "helper-l-eye", "Eye_R": "helper-r-eye"}
 
-INFLATE = [("thigh_l", 0.45, 0.4, 0.014), ("calf_l", 0.32, 0.2, 0.006)]
+MUSCLE_BOOST = 0.6
+
+DEFINITION = {"amount": 0.8, "iterations": 3}
+
+PROPORTIONS = {
+    "head": 1.1,
+    "torso": [(-0.35, 1.06, 1.0, 1.1), (-0.15, 1.12, 1.0, 1.16), (0.0, 1.1, 1.0, 1.12), (0.15, 0.98, 0.97, 1.0), (0.3, 0.92, 0.95, 0.97), (0.5, 0.94, 0.98, 0.98),
+              (0.7, 0.95, 0.96, 0.97), (0.86, 0.96, 0.98, 0.97), (1.0, 1.0, 1.0, 1.0)],
+    "limbs": {
+        "thigh": {"length": 1.07, "profile": [(0.0, 1.16, 1.1, 1.04, 1.06), (0.2, 1.12, 1.2, 1.12, 1.1), (0.45, 1.03, 1.12, 1.16, 1.12), (0.8, 1.08, 1.1, 1.1, 1.08),
+                                              (1.0, 1.16, 1.14, 1.06, 1.06)]},
+        "calf": {"length": 1.09, "profile": [(0.0, 1.16, 1.14, 1.06, 1.06), (0.25, 0.94, 1.14, 1.04, 1.06), (0.5, 1.0, 1.1, 1.06, 1.08), (0.7, 1.16, 1.16, 1.12, 1.14),
+                                             (0.85, 1.26, 1.26, 1.2, 1.2), (1.0, 1.2, 1.2, 1.15, 1.15)]},
+        "upperarm": {"length": 1.0, "profile": [(0.0, 0.96, 1.0, 1.0, 1.0), (0.3, 1.02, 1.02, 1.04, 1.04), (0.7, 1.04, 1.04, 1.04, 1.06), (1.0, 1.04, 1.04, 1.04, 1.04)]},
+        "lowerarm": {"length": 1.0, "profile": [(0.0, 1.04, 1.04, 1.04, 1.04), (0.3, 1.02, 1.02, 1.02, 1.02), (1.0, 1.04, 1.04, 1.04, 1.04)]},
+    },
+}
+
+INFLATE = []
 
 MUSCLES = [
-    {"anchor": ("torso", 0.44, 13), "size": (0.052, 0.052, 0.02), "protrude": 0.013},
-    {"anchor": ("torso", 0.32, 13), "size": (0.052, 0.056, 0.02), "protrude": 0.014},
-    {"anchor": ("torso", 0.215, 13), "size": (0.048, 0.05, 0.02), "protrude": 0.011},
-    {"anchor": ("torso", 0.26, 55), "size": (0.05, 0.1, 0.025), "protrude": 0.005, "tilt": -25},
-    {"anchor": ("torso", 0.45, 72), "size": (0.03, 0.05, 0.015), "protrude": 0.006, "tilt": 30},
-    {"anchor": ("torso", 0.52, 140), "size": (0.1, 0.2, 0.04), "protrude": 0.005, "tilt": 25},
-    {"anchor": ("torso", 0.23, 168), "size": (0.04, 0.2, 0.03), "protrude": 0.009},
-    {"anchor": ("torso", 0.65, 168), "size": (0.1, 0.14, 0.03), "protrude": 0.004},
-    {"anchor": ("torso", 0.58, 148), "size": (0.08, 0.08, 0.03), "protrude": 0.005},
-    {"anchor": ("clavicle_l", 0.4, 115), "size": (0.08, 0.1, 0.035), "protrude": 0.004},
-    {"anchor": ("upperarm_l", 0.12, 35), "size": (0.05, 0.1, 0.03), "protrude": 0.008},
-    {"anchor": ("upperarm_l", 0.15, 90), "size": (0.055, 0.11, 0.035), "protrude": 0.009},
-    {"anchor": ("upperarm_l", 0.12, 150), "size": (0.05, 0.1, 0.03), "protrude": 0.005},
-    {"anchor": ("upperarm_l", 0.55, 0), "size": (0.045, 0.11, 0.03), "protrude": 0.008},
-    {"anchor": ("upperarm_l", 0.45, 180), "size": (0.05, 0.13, 0.03), "protrude": 0.006},
-    {"anchor": ("upperarm_l", 0.38, 130), "size": (0.04, 0.09, 0.025), "protrude": 0.004},
-    {"anchor": ("lowerarm_l", 0.22, 70), "size": (0.035, 0.11, 0.025), "protrude": 0.004},
-    {"anchor": ("thigh_l", 0.64, 66), "size": (0.09, 0.26, 0.05), "protrude": 0.009},
-    {"anchor": ("thigh_l", 0.78, 58), "size": (0.07, 0.13, 0.04), "protrude": 0.012},
-    {"anchor": ("thigh_l", 0.45, 5), "size": (0.06, 0.28, 0.04), "protrude": 0.009},
-    {"anchor": ("thigh_l", 0.83, -45), "size": (0.07, 0.11, 0.045), "protrude": 0.016},
-    {"anchor": ("thigh_l", 0.5, 160), "size": (0.06, 0.25, 0.04), "protrude": 0.008},
-    {"anchor": ("thigh_l", 0.5, -160), "size": (0.06, 0.25, 0.04), "protrude": 0.008},
-    {"anchor": ("thigh_l", 0.99, 0), "size": (0.05, 0.055, 0.02), "protrude": 0.005},
-    {"anchor": ("calf_l", 0.25, -150), "size": (0.065, 0.17, 0.045), "protrude": 0.014},
-    {"anchor": ("calf_l", 0.22, 150), "size": (0.055, 0.15, 0.04), "protrude": 0.011},
-    {"anchor": ("calf_l", 0.3, 25), "size": (0.035, 0.2, 0.025), "protrude": 0.005},
-    {"anchor": ("torso", 0.03, 125), "size": (0.08, 0.08, 0.035), "protrude": 0.004},
-    {"anchor": ("torso", -0.13, 138), "size": (0.16, 0.17, 0.08), "protrude": 0.028},
-    {"anchor": ("torso", -0.05, 100), "size": (0.12, 0.16, 0.05), "protrude": 0.016},
-    {"anchor": ("torso", -0.09, 180), "size": (0.07, 0.08, 0.04), "carve": 0.014},
-    {"anchor": ("thigh_l", 0.2, 95), "size": (0.12, 0.3, 0.05), "protrude": 0.007},
-    {"anchor": ("thigh_l", 0.22, -90), "size": (0.08, 0.22, 0.04), "carve": 0.01},
-    {"anchor": ("thigh_l", 0.5, -100), "size": (0.07, 0.26, 0.04), "carve": 0.008},
-    {"anchor": ("thigh_l", 0.1, 195), "size": (0.09, 0.022, 0.025), "carve": 0.006, "tilt": -15},
-    {"anchor": ("torso", -0.1, 180), "size": (0.03, 0.17, 0.03), "carve": 0.008},
+    {"anchor": ("torso", 0.47, 14), "size": (0.05, 0.05, 0.02), "protrude": 0.007},
+    {"anchor": ("torso", 0.36, 14), "size": (0.05, 0.054, 0.02), "protrude": 0.008},
+    {"anchor": ("torso", 0.25, 14), "size": (0.048, 0.05, 0.02), "protrude": 0.007},
+    {"anchor": ("torso", 0.12, 12), "size": (0.045, 0.075, 0.02), "protrude": 0.004},
+    {"anchor": ("torso", 0.3, 38), "size": (0.014, 0.26, 0.02), "carve": 0.004, "tilt": 6},
 ]
 
 SKIN = {

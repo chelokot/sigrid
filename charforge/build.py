@@ -8,7 +8,7 @@ sys.path.insert(0, ROOT)
 import bpy
 import numpy as np
 
-from charforge import human, muscles, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout
+from charforge import human, muscles, proportion, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout
 from charforge.mesher import GridField, _vertices, decimate, select, soften, vertex_normals
 
 PROTECTED = ("head", "neck", "hand", "foot", "ball", "thumb", "index", "middle", "ring", "pinky")
@@ -84,6 +84,35 @@ def bake_flow(name, targets, painter, size, path):
     return image(name, texture.dilate(pixels, filled, 8), path)
 
 
+def base(char):
+    body, armature = human.create(char)
+    helpers = human.split(body, char.PARTS)
+    body.name = body.data.name = "Body"
+    armature.name = armature.data.name = "Armature"
+    proportion.reshape(armature, [body, *helpers.values()], char.PROPORTIONS)
+    frames = human.Frames(armature)
+    muscles.inflate(body, frames, *rig.read_weights(body), char.INFLATE)
+    muscles.sculpt(body, GridField(body), frames, char.MUSCLES, protect_mask(body))
+    muscles.define(body, protect_mask(body), **char.DEFINITION)
+    skin.vulva(body, char.SKIN["vulva"])
+    return body, armature, frames, eyes.eyeballs([helpers["Eye_L"], helpers["Eye_R"]], char.EYES["radius_scale"])
+
+
+def lowpoly(body, char, centres):
+    region = lambda names, w, prefixes: w[:, [j for j, n in enumerate(names) if n.startswith(prefixes)]].sum(1) > 0.5
+    crotch = lambda: np.linalg.norm(_vertices(body) - skin.anus(_vertices(body), char.SKIN["vulva"]), axis=1) < char.LOWPOLY["crotch"]
+    features = lambda: face.features(body, centres, char.FACE["keep"])
+    names, w = rig.read_weights(body)
+    decimate(body, char.LOWPOLY["front_ratio"], region(names, w, char.LOWPOLY["keep"]) | crotch() | features())
+    names, w = rig.read_weights(body)
+    front = region(names, w, char.LOWPOLY["front"]) & (vertex_normals(body)[:, 1] < -0.25)
+    decimate(body, char.LOWPOLY["ratio"] / char.LOWPOLY["front_ratio"], region(names, w, char.LOWPOLY["keep"]) | front | crotch() | features())
+    names, w = rig.read_weights(body)
+    rig.write_weights(body, names, w / w.sum(1, keepdims=True))
+    smooth = sum(amount * np.clip(2 * w[:, [j for j, n in enumerate(names) if n.startswith(prefix)]].sum(1), 0, 1) for prefix, amount in char.LOWPOLY["smooth"].items())
+    soften(body, char.LOWPOLY["facets"] * (1 - np.clip(smooth, -0.8, 0.8)))
+
+
 def main():
     name, out_dir = sys.argv[sys.argv.index("--") + 1:][:2]
     char = importlib.import_module("charforge.characters." + name)
@@ -92,15 +121,7 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.save_version = 0
 
-    body, armature = human.create(char)
-    helpers = human.split(body, char.PARTS)
-    body.name = body.data.name = "Body"
-    armature.name = armature.data.name = "Armature"
-    frames = human.Frames(armature)
-    muscles.inflate(body, frames, *rig.read_weights(body), char.INFLATE)
-    muscles.sculpt(body, GridField(body), frames, char.MUSCLES, protect_mask(body))
-    skin.vulva(body, char.SKIN["vulva"])
-    balls = eyes.eyeballs([helpers["Eye_L"], helpers["Eye_R"]], char.EYES["radius_scale"])
+    body, armature, frames, balls = base(char)
     field = GridField(body)
 
     head = hair.Head(field, [c for _, c, _ in balls], char.HAIR)
@@ -121,17 +142,7 @@ def main():
     names, w = jiggle.weight(_vertices(body), names, w, placed, char.JIGGLE["breast"], tips)
     rig.write_weights(body, names, w)
     jiggle.colliders(armature, _vertices(body), names, w, char.COLLIDERS)
-    region = lambda names, w, prefixes: w[:, [j for j, n in enumerate(names) if n.startswith(prefixes)]].sum(1) > 0.5
-    crotch = lambda: np.linalg.norm(_vertices(body) - skin.anus(_vertices(body), char.SKIN["vulva"]), axis=1) < char.LOWPOLY["crotch"]
-    features = lambda: face.features(body, centres, char.FACE["keep"])
-    decimate(body, char.LOWPOLY["front_ratio"], region(names, w, char.LOWPOLY["keep"]) | crotch() | features())
-    names, w = rig.read_weights(body)
-    front = region(names, w, char.LOWPOLY["front"]) & (vertex_normals(body)[:, 1] < -0.25)
-    decimate(body, char.LOWPOLY["ratio"] / char.LOWPOLY["front_ratio"], region(names, w, char.LOWPOLY["keep"]) | front | crotch() | features())
-    names, w = rig.read_weights(body)
-    rig.write_weights(body, names, w / w.sum(1, keepdims=True))
-    smooth = sum(amount * np.clip(2 * w[:, [j for j, n in enumerate(names) if n.startswith(prefix)]].sum(1), 0, 1) for prefix, amount in char.LOWPOLY["smooth"].items())
-    soften(body, char.LOWPOLY["facets"] * (1 - np.clip(smooth, -0.8, 0.8)))
+    lowpoly(body, char, centres)
     eye_radius = float(np.mean([r for _, _, r in balls]))
     lids, lid_angles = face.lid_weights(body, centres, eye_radius, char.FACE["lids"])
     names, w = rig.read_weights(body)

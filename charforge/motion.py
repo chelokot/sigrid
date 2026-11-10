@@ -222,9 +222,9 @@ def monotone(times, values, loop):
     def at(t):
         if loop:
             t = times[1] + (t - times[1]) % period
-        i = int(np.clip(np.searchsorted(times, t, side="right") - 1, 0, len(times) - 2))
-        h = times[i + 1] - times[i]
-        u = np.clip((t - times[i]) / h, 0, 1)
+        i = np.clip(np.searchsorted(times, t, side="right") - 1, 0, len(times) - 2)
+        h = (times[i + 1] - times[i])[..., None]
+        u = np.clip((t - times[i])[..., None] / h, 0, 1)
         return ((2 * u ** 3 - 3 * u ** 2 + 1) * values[i] + (u ** 3 - 2 * u ** 2 + u) * h * slope[i]
                 + (-2 * u ** 3 + 3 * u ** 2) * values[i + 1] + (u ** 3 - u ** 2) * h * slope[i + 1])
     return at
