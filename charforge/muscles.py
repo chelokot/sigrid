@@ -61,6 +61,14 @@ def sculpt(body_obj, field, frames, specs, mask, muscle_blend=0.006, skin_blend=
     return muscles
 
 
+def part(body_obj, frames, spec):
+    co = _vertices(body_obj)
+    rise = co[:, 2] - frames.perineum(co) - spec["rise"]
+    back = np.clip((co[:, 1] - frames.frame("thigh_l").head[1]) / spec["front"] + 1, 0, 1)
+    co[:, 0] += np.tanh(co[:, 0] / spec["soft"]) * spec["gap"] * np.exp(-(co[:, 0] / spec["width"]) ** 2 - (rise / spec["span"]) ** 2) * back
+    _set_vertices(body_obj, co)
+
+
 def inflate(body_obj, frames, names, w, specs):
     co = _vertices(body_obj)
     push = np.zeros(len(co))

@@ -161,8 +161,7 @@ def axe(field, frames, spec):
 def briefs(field, frames, skin, spec, material):
     pelvis = frames.frame("pelvis").head
     hip = frames.frame("thigh_l").head[1]
-    seam = skin[0][(np.abs(skin[0][:, 0]) < 0.004) & (np.abs(skin[0][:, 2] - pelvis[2]) < 0.16)]
-    floor = seam[:, 2].min() - pelvis[2] - spec["floor"]
+    floor = frames.perineum(skin[0]) - pelvis[2] - spec["floor"]
 
     def region(points):
         offset = points - pelvis

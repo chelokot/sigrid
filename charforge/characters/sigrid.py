@@ -6,20 +6,20 @@ MACRO = {"gender": 0.0, "age": 0.52, "muscle": 0.95, "weight": 0.5, "proportions
          "cupsize": 0.75, "firmness": 1.0, "race": {"asian": 0.0, "caucasian": 1.0, "african": 0.0}}
 
 TARGETS = {
-    "pelvis/bulge-decr": 1.0, "arms/l-lowerarm-fat-decr": 0.85, "arms/l-lowerarm-scale-depth-incr": 0.8, "arms/l-lowerarm-scale-horiz-incr": 0.17,
-    "arms/l-lowerarm-scale-vert-incr": 0.21, "arms/measure-lowerarm-length-decr": 0.75, "arms/measure-upperarm-circ-incr": 0.55,
+    "pelvis/bulge-decr": 1.0, "arms/l-lowerarm-fat-decr": 0.85, "arms/l-lowerarm-scale-depth-incr": 0.6, "arms/l-lowerarm-scale-horiz-incr": 0.05,
+    "arms/l-lowerarm-scale-vert-incr": 0.21, "arms/measure-lowerarm-length-decr": 0.75, "arms/measure-upperarm-circ-incr": 0.35,
     "arms/measure-upperarm-length-incr": 0.86, "arms/l-upperarm-fat-decr": 0.15, "arms/l-upperarm-scale-depth-decr": 0.09,
-    "arms/l-upperarm-scale-horiz-incr": 0.62, "arms/l-upperarm-scale-vert-incr": 0.21, "arms/l-upperarm-shoulder-muscle-incr": 0.93,
-    "breast/breast-point-decr": 0.5, "breast/breast-trans-up": 0.95, "breast/nipple-size-decr": 0.5, "breast/nipple-point-incr": 0.3, "breast/breast-volume-vert-up": 0.45, "breast/breast-dist-decr": 0.65,
+    "arms/l-upperarm-scale-horiz-incr": 0.45, "arms/l-upperarm-scale-vert-incr": 0.21, "arms/l-upperarm-shoulder-muscle-incr": 0.93,
+    "breast/breast-point-decr": 0.3, "breast/breast-trans-up": 0.95, "breast/nipple-size-decr": 0.5, "breast/nipple-point-incr": 0.3, "breast/breast-volume-vert-up": 0.45, "breast/breast-dist-decr": 0.8,
     "buttocks/buttocks-volume-incr": 1.0, "feet/l-foot-scale-incr": 0.8, "feet/l-foot-scale-depth-decr": 0.28, "feet/l-foot-scale-horiz-incr": 0.18,
     "feet/measure-ankle-circ-decr": 0.89, "hands/l-hand-fingers-length-decr": 0.49, "hands/l-hand-scale-decr": 0.37,
-    "hands/measure-wrist-circ-incr": 1.53, "hip/hip-scale-depth-incr": 0.5, "hip/hip-scale-horiz-incr": 0.24, "hip/hip-scale-vert-decr": 0.05,
+    "hands/measure-wrist-circ-incr": 1.25, "hip/hip-scale-depth-incr": 0.5, "hip/hip-scale-horiz-incr": 0.24, "hip/hip-scale-vert-decr": 0.05,
     "hip/hip-trans-forward": 1.13, "hip/hip-trans-up": 1.13, "hip/hip-waist-up": 1.23, "legs/l-leg-valgus-decr": 0.34,
     "legs/l-lowerleg-fat-decr": 0.16, "legs/l-lowerleg-muscle-incr": 0.21, "legs/l-lowerleg-scale-depth-incr": 0.28,
     "legs/l-lowerleg-scale-horiz-incr": 1.0, "legs/l-lowerleg-scale-vert-decr": 0.45, "legs/lowerlegs-height-incr": 0.11,
     "legs/measure-calf-circ-incr": 0.7, "legs/measure-knee-circ-decr": 0.26, "legs/measure-lowerleg-height-incr": 0.93,
     "legs/measure-upperleg-height-decr": 0.25, "legs/l-upperleg-fat-decr": 0.18, "legs/l-upperleg-muscle-incr": 0.21,
-    "legs/l-upperleg-scale-depth-incr": 0.43, "legs/l-upperleg-scale-horiz-incr": 1.04, "legs/l-upperleg-scale-vert-incr": 0.09,
+    "legs/l-upperleg-scale-depth-incr": 0.43, "legs/l-upperleg-scale-horiz-incr": 0.86, "legs/l-upperleg-scale-vert-incr": 0.09,
     "neck/measure-neck-height-incr": 0.5, "neck/neck-scale-depth-decr": 0.58, "neck/neck-scale-horiz-incr": 0.42, "neck/neck-scale-vert-decr": 0.27,
     "neck/neck-trans-forward": 0.11, "neck/neck-trans-up": 0.11, "pelvis/pelvis-tone-decr": 0.41, "stomach/stomach-tone-decr": 0.46,
     "torso/measure-bust-circ-decr": 0.55, "torso/measure-frontchest-dist-incr": 0.71, "torso/measure-hips-circ-incr": 0.07,
@@ -27,7 +27,7 @@ TARGETS = {
     "torso/measure-waist-circ-decr": 0.5, "torso/measure-waisttohip-dist-incr": 0.5, "torso/torso-muscle-dorsi-decr": 0.69,
     "torso/torso-muscle-pectoral-incr": 0.59, "torso/torso-scale-depth-incr": 0.22, "torso/torso-scale-horiz-decr": 0.55,
     "torso/torso-trans-forward": 0.37, "torso/torso-trans-up": 0.37, "torso/torso-vshape-incr": 0.58, "arms/l-upperarm-muscle-incr": 0.7,
-    "arms/l-lowerarm-muscle-incr": 0.3, "eyes/l-eye-scale-incr": 0.4, "eyes/l-eye-height2-decr": 1.0, "eyes/l-eye-height1-decr": 0.3, "eyes/l-eye-height3-decr": 0.4,
+    "arms/l-lowerarm-muscle-incr": 0.3, "eyes/l-eye-scale-incr": 0.6, "eyes/l-eye-height2-decr": 0.5,
     "eyes/l-eye-corner2-up": 0.35, "eyebrows/eyebrows-trans-down": 0.4, "mouth/mouth-cupidsbow-incr": 0.4,
     "mouth/mouth-lowerlip-volume-decr": 0.1, "mouth/mouth-angles-up": 0.3, "nose/nose-scale-horiz-decr": 0.4,
     "nose/nose-scale-vert-incr": 0.15, "nose/nose-point-down": 0.3, "nose/nose-point-width-decr": 0.4, "chin/chin-width-decr": 0.95, "chin/chin-bones-decr": 0.6, "chin/chin-prominent-incr": 0.6,
@@ -35,7 +35,8 @@ TARGETS = {
     "head/head-fat-decr": 0.4, "cheek/l-cheek-bones-incr": 0.7, "neck/neck-double-decr": 1.0, "ears/l-ear-wing-decr": 0.6,
 }
 
-LOWPOLY = {"ratio": 0.22, "facets": 0.55, "cloth": 0.3, "smooth": {"breast": 0.85, "head": 0.4},
+LOWPOLY = {"ratio": 0.22, "facets": 0.55, "smooth": {"breast": 0.85, "head": 0.4, "glute": 0.6, "thigh_back": 0.3},
+           "cloth": {"Breastband": 0.3, "Panties": 0.0, "Top": 0.3, "Bottom": 0.0, "Belt": 0.3, "Skirt": 0.3, "Mantle": 0.3, "Boots": 0.3, "Bracers": 0.3, "Helmet": 0.3, "Axe": 0.3},
            "keep": ("hand", "thumb", "index", "middle", "ring", "pinky", "foot", "ball", "breast"), "crotch": 0.06}
 
 PARTS = {"Eye_L": "helper-l-eye", "Eye_R": "helper-r-eye"}
@@ -46,14 +47,16 @@ RELIEF = {"amount": 0.12, "iterations": 8, "gap": 0.008, "regions": {"breast": 0
 PROPORTIONS = {
     "scale": {"head": 1.12},
     "gap": 0.008,
-    "torso": [(0.0, 1.0, 1.0, 1.0), (0.25, 1.0, 1.0, 1.0), (0.42, 0.9, 0.97, 0.97), (0.6, 0.98, 1.0, 1.0), (1.0, 1.0, 1.0, 1.0)],
+    "torso": [(0.0, 1.0, 1.0, 1.0), (0.25, 1.0, 1.0, 1.0), (0.42, 0.95, 0.99, 0.99), (0.6, 0.98, 1.0, 1.0), (1.0, 1.0, 1.0, 1.0)],
     "limbs": {},
 }
 
 INFLATE = []
 
-SCULPT = {"offsets": "sigrid_sculpt.npy", "socket": 0.03, "amount": {"head": 1.0, "spine": 0.5, "neck": 0.5, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "pelvis": 0.3, "thigh": 0.5, "calf": 0.5}, "detail": "sigrid_detail.npy",
-          "strength": {"head": 0.0, "spine_01": 0.8, "spine_02": 0.5, "spine_03": 0.2, "neck": 0.1, "clavicle": 0.4, "upperarm": 0.95, "lowerarm": 0.9, "pelvis": 0.15, "thigh": 0.35, "calf": 0.6}}
+CLEFT = {"gap": 0.018, "soft": 0.008, "width": 0.05, "rise": 0.0, "span": 0.07, "front": 0.03}
+
+SCULPT = {"offsets": "sigrid_sculpt.npy", "socket": 0.03, "amount": {"head": 1.0, "spine_01": 0.5, "spine_02": 0.5, "spine_03": 0.25, "neck": 0.5, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "pelvis": 0.3, "thigh": 0.5, "calf": 0.5}, "detail": "sigrid_detail.npy",
+          "strength": {"head": 0.0, "spine_01": 0.8, "spine_02": 0.3, "spine_03": 0.0, "neck": 0.1, "clavicle": 0.4, "upperarm": 0.95, "lowerarm": 0.9, "pelvis": 0.15, "thigh": 0.35, "calf": 0.6}}
 
 MUSCLES = [
     {"anchor": ("torso", 0.47, 14), "size": (0.05, 0.05, 0.02), "protrude": 0.007},
@@ -66,12 +69,14 @@ MUSCLES = [
 
 SKIN = {
     "colors": {"skin": "#ac531d", "shadow": "#843213", "flush": "#b55326", "blush": "#c85332",
-               "areola": "#9a3c12", "nipple": "#863010", "crotch": "#b55c34", "genitals": "#aa4c2d", "cleft": "#772b19",
+               "areola": "#8e4418", "nipple": "#7c3612", "crotch": "#b55c34", "genitals": "#aa4c2d", "cleft": "#772b19",
                "nails": "#ce7d4c", "lips": "#984010", "lip_line": "#7a2a12", "eyeshadow": "#84351a", "contour": "#8f3719", "lash": "#190602",
                "brow": "#6a2800"},
     "flush": [("thigh_l", 1.0, 0.045, 0.25), ("lowerarm_l", 0.0, 0.04, 0.2), ("hand_l", 0.9, 0.035, 0.3),
               ("foot_l", 0.9, 0.05, 0.3), ("head", 0.35, 0.05, 0.15)],
-    "areola": {"gain": 3.2, "offset": 1.9, "opacity": 0.8, "tip": 0.003},
+    "areola": {"gain": 4.0, "offset": 2.7, "opacity": 0.75, "tip": 0.003},
+    "face": "sigrid_face.npy",
+    "contrast": 0.7,
     "cavity": 0.35,
     "occlusion": 0.4,
     "blush": {"offset": (0.018, -0.012, -0.03), "sigma": 0.014, "amount": 0.35},
@@ -83,7 +88,7 @@ SKIN = {
 
 EYES = {
     "radius_scale": 1.0,
-    "roughness": 0.3,
+    "roughness": 0.55,
     "iris_angle": 37.0,
     "gaze_up": 8.0,
     "pupil_angle": 13.0,
@@ -157,8 +162,8 @@ OUTFIT = {
     "helmet": {"segments": 56, "rows": 13, "band": 0.034, "lift": 0.014, "horn_radius": 0.013,
                "horn": [(0.075, 0.045, 0.07), (0.092, 0.042, 0.1), (0.103, 0.03, 0.13), (0.1, 0.015, 0.16)]},
     "axe": {"top": (0.78, -0.11), "bottom": (0.18, 0.1), "gap": 0.035, "blade": 0.1},
-    "bottom": {"lift": 0.0045, "relax": 60, "waist": 0.12, "dip": (0.085, 0.03), "band": 0.02, "side": 0.12, "gusset": (0.0194, 0.015),
-               "crotch": (-0.0992, -0.09), "curve": (0.7, 0.65), "floor": 0.004, "blend": 0.06},
+    "bottom": {"lift": 0.0035, "relax": 24, "waist": 0.12, "dip": (0.085, 0.03), "band": 0.02, "side": 0.12, "gusset": (0.0194, 0.011),
+               "crotch": (-0.0992, -0.09), "curve": (0.7, 0.55), "floor": 0.004, "blend": 0.06},
     "underwear": {"segments": 48, "rows": 6, "lift": 0.003,
                   "bra": {"band": 0.035, "width": 0.025, "cup_angle": 24.0, "over": 0.03, "dip": 0.03, "puff": 0.005, "tension": 0.45},
                   "panties": {"lift": 0.003, "relax": 30, "waist": 0.05, "dip": (0.015, 0.0), "band": 0.018, "side": 0.13, "gusset": (0.018, 0.018),
@@ -168,7 +173,7 @@ OUTFIT = {
 OUTFIT_LOOK = {"bra": "#4a2f1c", "panties": "#4a2f1c", "top": "#8c6c4a", "bottom": "#54463a", "cleft": "#2a231d", "trim": "#845532", "skirt": "#6e4526", "belt": "#3b2618", "boot": "#4a3020", "bracer": "#5c3a22",
                "fur": "#ece6dc", "fur_shade": "#a39a8e", "gold": "#d4a94a", "steel": "#9aa3ad", "horn": "#e9dfc8", "wood": "#6b4a2e"}
 
-SKIN_MATERIAL = {"roughness": 0.7, "specular": 0.25, "subsurface": 0.25, "radius": (1.0, 0.4, 0.22), "scale": 0.015}
+SKIN_MATERIAL = {"roughness": 0.8, "specular": 0.15, "subsurface": 0.25, "radius": (1.0, 0.4, 0.22), "scale": 0.015}
 
 HAIR_MATERIAL = {"roughness": 0.85, "specular": 0.1}
 

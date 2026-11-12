@@ -103,6 +103,7 @@ def base(char):
     muscles.inflate(body, frames, *rig.read_weights(body), char.INFLATE)
     muscles.sculpt(body, GridField(body), frames, char.MUSCLES, protect_mask(body))
     skin.vulva(body, char.SKIN["vulva"])
+    muscles.part(body, frames, char.CLEFT)
     shift = regions(body, char.SCULPT["amount"])[:, None] * asset(char, char.SCULPT["offsets"])
     for eye in helpers.values():
         socket = np.linalg.norm(_vertices(body) - _vertices(eye).mean(0), axis=1) < char.SCULPT["socket"]
@@ -184,13 +185,13 @@ def main():
         texture.unwrap(obj)
         if name in char.OUTFIT_SOLID:
             materials = solidify(obj, char.OUTFIT_SOLID[name], materials)
-        soften(obj, np.full(len(obj.data.vertices), char.LOWPOLY["cloth"]))
+        soften(obj, np.full(len(obj.data.vertices), char.LOWPOLY["cloth"][name]))
         rig.transfer_weights(body, obj, char.OUTFIT_BONES[name])
         garments.append((obj, materials))
 
     texture.pack([hair_obj], margin=0.004)
     texture.pack([g for g, _ in garments], margin=0.003)
-    skin_img = skin.bake(body, frames, [(c, r) for _, c, r in balls], char.SKIN, 2048, out + "_skin.png")
+    skin_img = skin.bake(body, frames, [(c, r) for _, c, r in balls], char.SKIN, asset(char, char.SKIN["face"]), 2048, out + "_skin.png")
     eye_img = eyes.bake(balls, char.EYES, 512, out + "_eyes.png")
     hair_img = bake_flow("Hair", [(hair_obj, hair_materials)], lambda m, p, n, f: hair.paint(m, f, char.HAIR_LOOK), 1024, out + "_hair.png")
     outfit_img = bake_flow("Outfit", garments, lambda m, p, n, f: gear.paint(m, p, n, f, char.OUTFIT_LOOK), 2048, out + "_outfit.png")

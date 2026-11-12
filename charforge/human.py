@@ -108,3 +108,6 @@ class Frames:
 
     def frame(self, bone):
         return Frame(*self.bones[bone])
+
+    def perineum(self, points):
+        return points[(np.abs(points[:, 0]) < 0.004) & (np.abs(points[:, 2] - self.bones["pelvis"][0][2]) < 0.16), 2].min()

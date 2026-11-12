@@ -121,7 +121,7 @@ def _curve(points, axis_values, count):
     return np.stack(fit, 1)
 
 
-def paint(body, frames, eyes, look, size):
+def paint(body, frames, eyes, look, face, size):
     concavity, occlusion = relief(body, GridField(body))
     window = vulva_window(_vertices(body), look["vulva"])
     pix, pos, nrm, _, attributes = texture.texels(body, size, np.stack([concavity, occlusion, window], 1))
@@ -185,11 +185,14 @@ def paint(body, frames, eyes, look, size):
         front = near & (nrm[:, 1] < -0.2)
         cover = texture._coverage(_stroke(pos[front][:, [0, 2]], brow[:, [0, 2]], look["brow"]["width"]), 0.0015)
         color[front] = _over(color[front], c["brow"], 0.92 * cover)
-    return pix, np.clip(color, 0, 1)
+    layer = face[pix[:, 1] * len(face) // size, pix[:, 0] * len(face) // size].astype(float)
+    solid = layer[:, 3] > 0.5
+    tone = np.median(color[solid], 0) * (layer[:, :3] / np.median(layer[solid, :3], 0)) ** look["contrast"]
+    return pix, np.clip(color * (1 - layer[:, 3:]) + tone * layer[:, 3:], 0, 1)
 
 
-def bake(body, frames, eyes, look, size, path):
-    pix, color = paint(body, frames, eyes, look, size)
+def bake(body, frames, eyes, look, face, size, path):
+    pix, color = paint(body, frames, eyes, look, face, size)
     image = np.zeros((size, size, 3))
     filled = np.zeros((size, size), bool)
     image[pix[:, 1], pix[:, 0]] = color
