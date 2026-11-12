@@ -125,34 +125,28 @@ def _theta(direction):
     return np.arctan2(direction[0], -direction[1])
 
 
-def _arc(start, via, end, t):
-    normal = np.cross(via - start, end - start)
-    normal /= np.linalg.norm(normal)
-    centre = (normal @ start) * normal
-    first, second = start - centre, np.cross(normal, start - centre)
-    angle = lambda d: np.arctan2((d - centre) @ second, (d - centre) @ first) % (2 * np.pi)
-    total = angle(end) if angle(via) < angle(end) else angle(end) - 2 * np.pi
-    turn = np.multiply.outer(t, total)
-    return centre + np.cos(turn)[..., None] * first + np.sin(turn)[..., None] * second
+def _flow(sign, s, phi, spec):
+    tilt, clear = np.radians(spec["tilt"]), np.radians(spec["clear"])
+    ear, up = np.array([sign * np.cos(tilt), 0.0, -np.sin(tilt)]), np.array([sign * np.sin(tilt), 0.0, np.cos(tilt)])
+    low = np.cos(clear) * ear + np.sin(clear) * (np.multiply.outer(np.cos(phi), [0.0, -1.0, 0.0]) + np.multiply.outer(np.sin(phi), up))
+    mid = np.stack([np.full_like(phi, np.tan(np.radians(spec["part"]))), -np.cos(phi), np.sin(phi)], -1)
+    path = (1 - s) * mid / np.linalg.norm(mid, axis=-1, keepdims=True) + s * low
+    return path / np.linalg.norm(path, axis=-1, keepdims=True)
 
 
-def _spin(direction, axis, angle):
-    return direction * np.cos(angle) + np.cross(axis, direction) * np.sin(angle) + axis * (axis @ direction) * (1 - np.cos(angle))
-
-
-def _sheet(head, name, strands, gather, spec):
+def _sheet(head, name, strands, spec):
     rows = spec["rows"]
     covered = lambda d: head.hit(d)[2] >= head.hairline(_theta(d))
-    probe = np.linspace(0.0, 1.0, 64)
-    jitter = np.random.default_rng(head.spec["seed"]).uniform(1 - spec["jitter"], 1 + spec["jitter"], len(strands))
+    probe = np.radians(np.linspace(*spec["span"], 64))
+    along = np.linspace(0.0, 1.0, rows)
+    merge = _smoothstep((along - spec["merge"]) / (1 - spec["merge"]))[:, None]
+    swell = np.sin(np.pi / 2 * np.minimum(along / spec["ramp"], 1.0)) * (1 - _smoothstep((along - spec["taper"]) / (1 - spec["taper"])))
     grid = np.zeros((rows, len(strands), 3))
-    for i, (start, via, end, thickness) in enumerate(strands):
-        begin = probe[next((k for k, d in enumerate(_arc(start, via, end, probe)) if covered(d)), -1)]
-        along = np.linspace(0.0, 1.0, rows)
-        for k, (t, direction) in enumerate(zip(along, _arc(start, via, end, begin + along * (1 - begin)))):
-            direction = _spin(direction, gather, np.radians(spec["twist"]) * _smoothstep((t - 0.3) / 0.7))
-            swell = np.sin(np.pi / 2 * min(t / spec["ramp"], 1.0)) * (1 - _smoothstep((t - spec["taper"]) / (1 - spec["taper"])))
-            grid[k, i] = head.hit(direction, head.spec["lift"] + (thickness * jitter[i] - spec["groove"] * (i % 2)) * swell)
+    for i, (sign, s, end, thickness) in enumerate(strands):
+        begin = probe[next(k for k, d in enumerate(_flow(sign, s, probe, spec)) if covered(d))]
+        path = (1 - merge) * _flow(sign, s, begin + along * (probe[-1] - begin), spec) + merge * end
+        for k, direction in enumerate(path):
+            grid[k, i] = head.hit(direction / np.linalg.norm(direction), head.spec["lift"] + thickness * swell[k])
     columns = len(strands)
     faces, uvs = [], []
     for k in range(rows - 1):
@@ -162,39 +156,32 @@ def _sheet(head, name, strands, gather, spec):
     return Part(name, "hair", grid.reshape(-1, 3), faces, uvs, ["head"])
 
 
+def _bands(count, spec, rng):
+    edges = np.linspace(0.0, 1.0, count + 1)
+    swell = rng.uniform(1 - spec["jitter"], 1 + spec["jitter"], count)
+    return [(a + f * (b - a), swell[k], groove) for k, (a, b) in enumerate(zip(edges, edges[1:]))
+            for f, groove in ((spec["riser"] / 2, spec["groove"]), (1 - spec["riser"] / 2, 0.0))] + [(1.0, 0.0, 0.0)]
+
+
 def sweep(head, spec):
+    rng = np.random.default_rng(head.spec["seed"])
     gather = head.direction_at(np.radians(head.spec["gather"][0]), head.eye[2] + head.spec["gather"][1])
     knot = np.array([0.0, 0.0, 1.0]) - gather[2] * gather
     knot /= np.linalg.norm(knot)
     sideways = np.cross(gather, knot)
-
-    def ring(around):
-        end = gather + spec["root"] * (np.cos(around) * knot + np.sin(around) * sideways)
-        return end / np.linalg.norm(end)
-
-    part = np.radians(spec["part"])
-    front = head.direction_at(part, head.hairline(part) - spec["front"])
-    axis = (gather - front) / np.linalg.norm(gather - front)
-    up = np.array([0.0, 0.0, 1.0]) - axis[2] * axis
-    up /= np.linalg.norm(up)
-    side = np.cross(axis, up)
-    top = [(front, np.cos(phi) * up + np.sin(phi) * side, ring(phi * np.radians(spec["wrap"]) / np.radians(spec["spread"])),
-            spec["thickness"] * (spec["sides"] + (1 - spec["sides"]) * np.cos(phi) ** 2))
-           for phi in np.radians(np.linspace(-spec["spread"], spec["spread"], spec["columns"]))]
-    parts = [_sheet(head, "hair_top", top, gather, spec)]
+    parts = []
     for sign in (1, -1):
         strands = []
-        for theta in np.radians(np.linspace(*spec["temple"], spec["temple_columns"])):
-            start = head.direction_at(sign * theta, head.hairline(theta))
-            middle = (theta + np.radians(head.spec["gather"][0])) / 2
-            via = head.direction_at(sign * middle, head.eye[2] + spec["arch"])
-            strands.append((start, via, ring(sign * np.radians(spec["wrap"])), spec["thickness"] * spec["sides"]))
-        parts.append(_sheet(head, "hair_side", strands[::sign], gather, spec))
+        for s, swell, groove in _bands(spec["bands"], spec, rng):
+            around = sign * np.radians(spec["wrap"]) * s
+            end = gather + spec["root"] * (np.cos(around) * knot + np.sin(around) * sideways)
+            strands.append((sign, s, end / np.linalg.norm(end), spec["thickness"] * (spec["sides"] + (1 - spec["sides"]) * (1 - s)) * swell - groove))
+        parts.append(_sheet(head, "hair_side", strands[::sign], spec))
     return parts, head.hit(gather, head.spec["lift"])
 
 
-def lock(head, spec, side):
-    control = [head.eye + np.array(p) * [side, 1, 1] for p in spec["path"]]
+def lock(head, spec):
+    control = [head.eye + np.array(p) * [spec["side"], 1, 1] for p in spec["path"]]
     lifted = sdf.push_out(head.field, catmull_rom(control, 10), head.spec["lift"] + 0.003)
     radii = np.linspace(spec["radius"], 0.0015, len(lifted))
     return [curve_loft("hair_lock", "hair", lifted, radii, 6, ["head"], up=(0.0, -1.0, 0.0), squash=0.35)], lifted[spec["hang"]:]
@@ -374,25 +361,17 @@ def _strand(chains, key, strand, bones):
     return parts
 
 
-def shell(head, sculpt):
-    offset = sculpt["verts"] - head.centre
-    along = ((np.degrees(np.arctan2(offset[:, 1], offset[:, 2])) + 135) % 360 - 45) / 225
-    part = Part("hair_shell", "hair", sculpt["verts"], sculpt["faces"], np.stack([offset[:, 0] / 0.06, along], 1)[sculpt["faces"]], ["head"])
-    part.flows = [tuple(map(tuple, corners)) for corners in (sculpt["flow"] / [np.pi / 2, 1])[sculpt["faces"]]]
-    return [part], sculpt["root"]
-
-
-def hairstyle(head, sculpt):
+def hairstyle(head):
     spec = head.spec
-    parts, root = shell(head, sculpt) if "mesh" in spec else sweep(head, spec["sweep"]) if "sweep" in spec else clumps(head)
+    parts, root = sweep(head, spec["sweep"]) if "sweep" in spec else clumps(head)
     parts.append(cap(head))
     if "bun" in spec:
         bun_direction = _direction(np.radians(spec["bun"]["theta"]), np.radians(spec["bun"]["elevation"]))
         parts += scales(head, spec["scales"], bun_direction) + bun(head, spec["bun"])
     chains = {}
     side_name = {1: "_l", -1: "_r"}
-    for side in spec["lock"]["sides"]:
-        parts += _strand(chains, "braid_lock" + side_name[side], lock(head, spec["lock"], side), spec["lock"]["bones"])
+    for index, strand in enumerate(spec["locks"]):
+        parts += _strand(chains, f"braid_lock_{index}", lock(head, strand), strand["bones"])
     if "temple" in spec:
         for side in (1, -1):
             parts += _strand(chains, "braid_temple" + side_name[side], temple(head, spec["temple"], side), spec["temple"]["bones"])
@@ -430,7 +409,7 @@ def paint(material, flow, look):
     color = mid + (root - mid) * np.clip(1 - along / 0.18, 0, 1) + (tip - mid) * np.clip((along - 0.55) / 0.45, 0, 1)
     ridge = np.abs(((u + 0.5) % 1.0) - 0.5)
     shine = np.where(material == "hair", 0.16 * np.exp(-(ridge / 0.07) ** 2), 0.0)
-    fibre = 0.95 + 0.07 * np.sin(u * 2 * np.pi * 5 + v * 3) + 0.03 * np.sin(u * 2 * np.pi * 29 + v * 4) + 0.02 * np.sin(u * 2 * np.pi * 53 - v * 7)
-    color = color * (fibre + shine)[:, None]
+    fibre = 0.07 * np.sin(u * 2 * np.pi * 5 + v * 3) + 0.03 * np.sin(u * 2 * np.pi * 29 + v * 4) + 0.02 * np.sin(u * 2 * np.pi * 53 - v * 7) - 0.05
+    color = color * (1 + look["grain"] * (fibre + shine))[:, None]
     color = np.where((material == "lash")[:, None], lash, color)
     return np.where((material == "tie")[:, None], tie, color)

@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 
 from charforge import human, muscles, proportion, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout
-from charforge.mesher import GridField, _set_vertices, _vertices, decimate, facet_normals, plane_normals, select, soften, subdivide, vertex_normals
+from charforge.mesher import GridField, _set_vertices, _vertices, decimate, select, soften, subdivide, vertex_normals
 
 PROTECTED = ("head", "neck", "hand", "foot", "ball", "thumb", "index", "middle", "ring", "pinky")
 
@@ -123,7 +123,7 @@ def lowpoly(body, char, centres):
     names, w = rig.read_weights(body)
     rig.write_weights(body, names, w / w.sum(1, keepdims=True))
     smooth = sum(amount * np.clip(2 * w[:, [j for j, n in enumerate(names) if n.startswith(prefix)]].sum(1), 0, 1) for prefix, amount in char.LOWPOLY["smooth"].items())
-    soften(body, char.LOWPOLY["facets"] * (1 - np.clip(smooth, -0.8, 0.8)), plane_normals(body, char.LOWPOLY["planes"], keep()))
+    soften(body, char.LOWPOLY["facets"] * (1 - np.clip(smooth, -0.8, 0.8)))
 
 
 def main():
@@ -138,7 +138,7 @@ def main():
     field = GridField(body)
 
     head = hair.Head(field, [c for _, c, _ in balls], char.HAIR)
-    hair_parts, chains = hair.hairstyle(head, asset(char, char.HAIR["mesh"]))
+    hair_parts, chains = hair.hairstyle(head)
     centres = [c for _, c, _ in balls]
     hair_parts += hair.lashes(skin.upper_lids(body, centres), centres, char.HAIR["lashes"])
     owners = np.concatenate([[part.bones[0]] * len(part.verts) for part in hair_parts])
@@ -165,7 +165,7 @@ def main():
     face.add_shapes(body, expressions)
 
     hair_obj, hair_materials = part_object("Hair", hair_parts, armature)
-    soften(hair_obj, np.full(len(hair_obj.data.vertices), char.HAIR["facets"]), facet_normals(hair_obj))
+    soften(hair_obj, np.full(len(hair_obj.data.vertices), char.HAIR["facets"]))
     lash, roots = face.lash_anchors(hair_obj, hair_materials, body, centres)
     face.add_shapes(hair_obj, face.lash_shapes(hair_obj, (lash, roots), body, expressions))
     names, w = ["head"], np.ones((len(owners), 1))
@@ -184,7 +184,7 @@ def main():
         texture.unwrap(obj)
         if name in char.OUTFIT_SOLID:
             materials = solidify(obj, char.OUTFIT_SOLID[name], materials)
-        soften(obj, np.full(len(obj.data.vertices), char.LOWPOLY["cloth"]), facet_normals(obj))
+        soften(obj, np.full(len(obj.data.vertices), char.LOWPOLY["cloth"]))
         rig.transfer_weights(body, obj, char.OUTFIT_BONES[name])
         garments.append((obj, materials))
 

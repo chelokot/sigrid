@@ -149,12 +149,12 @@ def paint(body, frames, eyes, look, size):
         color = _over(color, c["contour"], 0.12 * _gauss(pos, centre + [-side * 0.019, -0.012, -0.022], 0.005))
         color = color * (1 + 0.06 * _gauss(pos, centre + [side * 0.022, -0.012, -0.022], 0.008))[:, None]
     color = color * (1 + 0.06 * _gauss(pos, bridge + [0, -0.012, 0.004], 0.006))[:, None]
-    color = _over(color, c["areola"], np.clip(masks["aureolae"] * 1.4, 0, 1))
+    color = _over(color, c["areola"], look["areola"]["opacity"] * np.clip(masks["aureolae"] * look["areola"]["gain"] - look["areola"]["offset"], 0, 1))
     areola = pos[masks["aureolae"] > 0.5]
     for side in (1, -1):
         half = areola[areola[:, 0] * side > 0]
         tip = half[np.argmin(half[:, 1])]
-        color = _over(color, c["nipple"], 0.8 * np.clip(1.6 - np.linalg.norm(pos - tip, axis=1) / 0.0035, 0, 1))
+        color = _over(color, c["nipple"], 0.8 * np.clip(1.6 - np.linalg.norm(pos - tip, axis=1) / look["areola"]["tip"], 0, 1))
     color = _over(color, c["crotch"], np.clip(masks["crotch"], 0, 1) * 0.18)
     genitals = np.clip(attributes[:, 2], 0, 1)
     color = _over(color, c["genitals"], genitals * np.exp(-(pos[:, 0] / 0.011) ** 2))

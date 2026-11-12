@@ -206,7 +206,7 @@ def underwear(field, frames, skin, spec):
 
 def outfit(field, frames, head, skin, spec):
     return {**underwear(field, frames, skin, spec["underwear"]), "Top": [top(field, frames, spec["top"])],
-            "Bottom": briefs(field, frames, skin, spec["bottom"], "top"), "Belt": belt(field, frames, spec["belt"]),
+            "Bottom": briefs(field, frames, skin, spec["bottom"], "bottom"), "Belt": belt(field, frames, spec["belt"]),
             "Skirt": skirt(field, frames, spec["skirt"]), "Mantle": mantle(field, frames, spec["mantle"]),
             "Boots": boots(field, frames, spec["boots"], "l") + boots(field, frames, spec["boots"], "r"),
             "Bracers": [bracer(field, frames, spec["bracers"], s) for s in ("l", "r")],
@@ -225,11 +225,14 @@ def paint(material, pos, nrm, flow, look):
         sel = material == name
         p, uu, vv = pos[sel], u[sel], v[sel]
         edge = np.minimum(vv, 1 - vv)
-        if name in ("top", "skirt", "belt", "boot", "bracer", "bra", "panties", "bra_strap"):
+        if name in ("top", "bottom", "skirt", "belt", "boot", "bracer", "bra", "panties", "bra_strap"):
             color = c[name.replace("_strap", "")] * (0.93 + 0.07 * _noise(p, 40))[:, None]
             if name in ("top", "skirt", "bracer", "bra", "panties"):
                 trim = np.clip(1 - edge / 0.09, 0, 1)[:, None]
                 color = color * (1 - trim) + c["trim"] * trim
+            if name == "bottom":
+                cleft = (0.7 * np.clip(nrm[sel, 1], 0, 1) * np.exp(-(p[:, 0] / 0.022) ** 2))[:, None]
+                color = color * (1 - cleft) + c["cleft"] * cleft
             if name == "boot":
                 wraps = np.abs(((vv * 9 + uu) % 1.0) - 0.5) < 0.1
                 color = np.where(wraps[:, None], c["boot"] * 1.35, color)
