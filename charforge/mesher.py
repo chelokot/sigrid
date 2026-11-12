@@ -1,5 +1,6 @@
 import bpy
 import numpy as np
+from mathutils.bvhtree import BVHTree
 import pyopenvdb as vdb
 
 from . import sdf
@@ -68,16 +69,37 @@ def select(objects):
     bpy.context.view_layer.objects.active = objects[0]
 
 
-def soften(obj, facets):
-    mesh = obj.data
+def _corners(mesh):
     corners = np.empty(len(mesh.loops), np.int32)
     mesh.loops.foreach_get("vertex_index", corners)
+    return corners
+
+
+def facet_normals(obj):
+    mesh = obj.data
     sizes = np.empty(len(mesh.polygons), np.int32)
     mesh.polygons.foreach_get("loop_total", sizes)
     faces = np.empty(len(mesh.polygons) * 3)
     mesh.polygons.foreach_get("normal", faces)
-    facets = facets[corners, None]
-    blended = (1 - facets) * vertex_normals(obj)[corners] + facets * np.repeat(faces.reshape(-1, 3), sizes, 0)
+    return np.repeat(faces.reshape(-1, 3), sizes, 0)
+
+
+def plane_normals(obj, ratio, keep, agree=0.5):
+    proxy = obj.copy()
+    proxy.data = obj.data.copy()
+    bpy.context.collection.objects.link(proxy)
+    decimate(proxy, ratio, keep)
+    tree = BVHTree.FromPolygons([tuple(v.co) for v in proxy.data.vertices], [tuple(p.vertices) for p in proxy.data.polygons])
+    bpy.data.meshes.remove(proxy.data)
+    planes = np.array([tree.find_nearest(v.co)[1] for v in obj.data.vertices])
+    smooth = vertex_normals(obj)
+    return np.where(((planes * smooth).sum(1) > agree)[:, None], planes, smooth)[_corners(obj.data)]
+
+
+def soften(obj, facets, flat):
+    mesh = obj.data
+    facets = facets[_corners(mesh), None]
+    blended = (1 - facets) * vertex_normals(obj)[_corners(mesh)] + facets * flat
     mesh.polygons.foreach_set("use_smooth", np.ones(len(mesh.polygons), bool))
     mesh.normals_split_custom_set((blended / np.linalg.norm(blended, axis=1, keepdims=True)).tolist())
 

@@ -161,6 +161,8 @@ def axe(field, frames, spec):
 def briefs(field, frames, skin, spec, material):
     pelvis = frames.frame("pelvis").head
     hip = frames.frame("thigh_l").head[1]
+    seam = skin[0][(np.abs(skin[0][:, 0]) < 0.004) & (np.abs(skin[0][:, 2] - pelvis[2]) < 0.16)]
+    floor = seam[:, 2].min() - pelvis[2] - spec["floor"]
 
     def region(points):
         offset = points - pelvis
@@ -172,7 +174,7 @@ def briefs(field, frames, skin, spec, material):
         shape = [crotch + (waist - spec["band"] - crotch) * np.clip(reach, 0, 1) ** curve + np.minimum(reach, 0)
                  for crotch, curve, reach in zip(spec["crotch"], spec["curve"], ((x - gusset) / (spec["side"] - gusset) for gusset in spec["gusset"]))]
         legline = front * shape[0] + (1 - front) * shape[1]
-        return np.minimum(np.minimum(waist - z, z - legline), z - spec["floor"])
+        return np.minimum(np.minimum(waist - z, z - legline), z - floor)
 
     return [cutout.shell(field, skin, region, pelvis, spec["lift"], spec["relax"], material, material, ["pelvis"])]
 
