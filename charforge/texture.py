@@ -158,48 +158,13 @@ def pack(objects, margin=0.004):
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def bake_normals(obj, verts, faces, size, path, reach, strength):
-    mesh = bpy.data.meshes.new("Detail")
-    mesh.vertices.add(len(verts))
-    mesh.vertices.foreach_set("co", verts.ravel())
-    mesh.loops.add(faces.size)
-    mesh.loops.foreach_set("vertex_index", faces.ravel())
-    mesh.polygons.add(len(faces))
-    mesh.polygons.foreach_set("loop_start", np.arange(0, faces.size, 3))
-    mesh.polygons.foreach_set("loop_total", np.full(len(faces), 3))
-    mesh.update()
-    detail = bpy.data.objects.new("Detail", mesh)
-    bpy.context.scene.collection.objects.link(detail)
-    image = bpy.data.images.new(obj.name + "Normal", size, size)
-    image.colorspace_settings.name = "Non-Color"
-    image.generated_color = (0.5, 0.5, 1.0, 1.0)
-    nodes = obj.data.materials[0].node_tree.nodes
-    target = nodes.new("ShaderNodeTexImage")
-    target.image = image
-    nodes.active = target
-    scene = bpy.context.scene
-    engine = scene.render.engine
-    scene.render.engine = "CYCLES"
-    scene.cycles.samples = 1
-    select([obj, detail])
-    bpy.ops.object.bake(type="NORMAL", use_selected_to_active=True, cage_extrusion=reach, max_ray_distance=2 * reach, margin=16)
-    scene.render.engine = engine
-    bpy.data.objects.remove(detail)
-    bpy.data.meshes.remove(mesh)
-    nodes.remove(target)
-    pixels = np.empty(size * size * 4, np.float32)
-    image.pixels.foreach_get(pixels)
-    pixels = pixels.reshape(size, size, 4)
-    pix, _, _, _, sampled = texels(obj, size, strength[:, None])
-    weight = np.zeros((size, size, 1))
-    filled = np.zeros((size, size), bool)
-    weight[pix[:, 1], pix[:, 0]] = sampled
-    filled[pix[:, 1], pix[:, 0]] = True
-    neutral = np.array([0.5, 0.5, 1.0])
-    pixels[..., :3] = neutral + dilate(weight, filled, 16) * (pixels[..., :3] - neutral)
-    image.pixels.foreach_set(pixels.ravel())
-    image.filepath_raw = path
-    image.file_format = "PNG"
-    image.save()
-    image.pack()
-    return image
+def sample(obj, image):
+    mesh = obj.data
+    uv = np.empty(len(mesh.loops) * 2)
+    mesh.uv_layers.active.data.foreach_get("uv", uv)
+    corners = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", corners)
+    x, y = (uv.reshape(-1, 2) * len(image)).astype(int).T
+    total = np.zeros((len(mesh.vertices), image.shape[2]))
+    np.add.at(total, corners, image[y, x])
+    return total / np.bincount(corners, minlength=len(mesh.vertices))[:, None]

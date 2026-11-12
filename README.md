@@ -26,7 +26,7 @@ A muscular redhead Viking built procedurally in Blender. It ships as:
 - The front of the torso and limbs keeps 88%.
 - Everything else keeps 72%.
 
-Normals are a blend of face and smooth normals, so the facets stay readable but soft, like the reference. The breasts and belly are blended smoother than the rest.
+Before decimation the free regions are subdivided and displaced by a vector displacement map (`charforge/characters/sigrid_detail.npy`, baked from the generated sculpt), so the facets follow real muscle forms. Normals are a blend of face and smooth normals. The breasts and belly are blended smoother than the rest.
 
 **Rig:** 96 bones. It combines the UE-Mannequin-style MakeHuman `game_engine_with_breast` skeleton with 21 soft-tissue spring bones, 15 hair spring bones and 6 eye and eyelid bones.
 

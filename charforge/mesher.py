@@ -82,7 +82,7 @@ def soften(obj, facets):
     mesh.normals_split_custom_set((blended / np.linalg.norm(blended, axis=1, keepdims=True)).tolist())
 
 
-def decimate(obj, ratio, keep):
+def edit_free(obj, keep, operation):
     import bmesh
     bm = bmesh.new()
     bm.from_mesh(obj.data)
@@ -93,6 +93,14 @@ def decimate(obj, ratio, keep):
     select([obj])
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_mode(type="FACE")
-    bpy.ops.mesh.decimate(ratio=ratio, use_symmetry=True, symmetry_axis="X")
+    operation()
     bpy.ops.mesh.select_all(action="DESELECT")
     bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def subdivide(obj, keep):
+    edit_free(obj, keep, bpy.ops.mesh.subdivide)
+
+
+def decimate(obj, ratio, keep):
+    edit_free(obj, keep, lambda: bpy.ops.mesh.decimate(ratio=ratio, use_symmetry=True, symmetry_axis="X"))

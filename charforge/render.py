@@ -54,14 +54,6 @@ def atlas_material(image):
     return mat
 
 
-def normal_map(material, image):
-    nodes, links = material.node_tree.nodes, material.node_tree.links
-    texture, mapping = nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeNormalMap")
-    texture.image = image
-    links.new(texture.outputs["Color"], mapping.inputs["Color"])
-    links.new(mapping.outputs["Normal"], nodes["Principled BSDF"].inputs["Normal"])
-
-
 def render(path):
     bpy.context.scene.render.filepath = path
     bpy.ops.render.render(write_still=True)

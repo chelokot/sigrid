@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 
 from charforge import human, muscles, proportion, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout
-from charforge.mesher import GridField, _set_vertices, _vertices, decimate, select, soften, vertex_normals
+from charforge.mesher import GridField, _set_vertices, _vertices, decimate, select, soften, subdivide, vertex_normals
 
 PROTECTED = ("head", "neck", "hand", "foot", "ball", "thumb", "index", "middle", "ring", "pinky")
 
@@ -104,10 +104,15 @@ def base(char):
 
 
 def lowpoly(body, char, centres):
-    region = lambda names, w, prefixes: w[:, [j for j, n in enumerate(names) if n.startswith(prefixes)]].sum(1) > 0.5
-    crotch = np.linalg.norm(_vertices(body) - skin.anus(_vertices(body), char.SKIN["vulva"]), axis=1) < char.LOWPOLY["crotch"]
-    names, w = rig.read_weights(body)
-    decimate(body, char.LOWPOLY["ratio"], region(names, w, char.LOWPOLY["keep"]) | crotch | face.features(body, centres, char.FACE["keep"]))
+    def keep():
+        names, w = rig.read_weights(body)
+        crotch = np.linalg.norm(_vertices(body) - skin.anus(_vertices(body), char.SKIN["vulva"]), axis=1) < char.LOWPOLY["crotch"]
+        return (w[:, [j for j, n in enumerate(names) if n.startswith(char.LOWPOLY["keep"])]].sum(1) > 0.5) | crotch | face.features(body, centres, char.FACE["keep"])
+
+    subdivide(body, keep())
+    detail = np.load(os.path.join(os.path.dirname(char.__file__), char.SCULPT["detail"]))
+    _set_vertices(body, _vertices(body) + regions(body, char.SCULPT["strength"])[:, None] * texture.sample(body, detail))
+    decimate(body, char.LOWPOLY["ratio"], keep())
     names, w = rig.read_weights(body)
     rig.write_weights(body, names, w / w.sum(1, keepdims=True))
     smooth = sum(amount * np.clip(2 * w[:, [j for j, n in enumerate(names) if n.startswith(prefix)]].sum(1), 0, 1) for prefix, amount in char.LOWPOLY["smooth"].items())
@@ -197,9 +202,6 @@ def main():
         material.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = spec["specular"]
         obj.data.materials.clear()
         obj.data.materials.append(material)
-    detail = np.load(os.path.join(os.path.dirname(char.__file__), char.SCULPT["detail"]))
-    normal_img = texture.bake_normals(body, detail["verts"], detail["faces"], 2048, out + "_normal.png", char.SCULPT["reach"], regions(body, char.SCULPT["strength"]))
-    render.normal_map(body.data.materials[0], normal_img)
     skin_shader = body.data.materials[0].node_tree.nodes["Principled BSDF"]
     skin_shader.inputs["Subsurface Weight"].default_value = char.SKIN_MATERIAL["subsurface"]
     skin_shader.inputs["Subsurface Radius"].default_value = char.SKIN_MATERIAL["radius"]

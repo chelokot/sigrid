@@ -39,7 +39,7 @@ TARGETS = {
     "arms/l-lowerarm-muscle-incr": 0.3,
 }
 
-LOWPOLY = {"ratio": 0.4, "facets": 1.0, "cloth": 0.2, "smooth": {"breast": 0.4},
+LOWPOLY = {"ratio": 0.12, "facets": 1.0, "cloth": 0.2, "smooth": {"breast": 0.4},
            "keep": ("hand", "thumb", "index", "middle", "ring", "pinky", "foot", "ball", "breast"), "crotch": 0.06}
 
 PARTS = {"Eye_L": "helper-l-eye", "Eye_R": "helper-r-eye"}
@@ -56,8 +56,8 @@ PROPORTIONS = {
 
 INFLATE = []
 
-SCULPT = {"offsets": "sigrid_sculpt.npy", "amount": {"spine": 0.5, "neck": 0.5, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "breast": 0.5, "pelvis": 0.25, "thigh": 0.3, "calf": 0.5}, "detail": "sigrid_detail.npz", "reach": 0.03,
-          "strength": {"spine": 1.0, "neck": 0.2, "clavicle": 1.0, "upperarm": 1.0, "lowerarm": 0.9, "breast": 0.3, "pelvis": 0.4, "thigh": 0.6, "calf": 0.8}}
+SCULPT = {"offsets": "sigrid_sculpt.npy", "amount": {"spine": 0.5, "neck": 0.5, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "breast": 0.5, "pelvis": 0.25, "thigh": 0.3, "calf": 0.5}, "detail": "sigrid_detail.npy",
+          "strength": {"spine": 0.5, "neck": 0.1, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "breast": 0.2, "pelvis": 0.3, "thigh": 0.5, "calf": 0.5}}
 
 MUSCLES = [
     {"anchor": ("torso", 0.47, 14), "size": (0.05, 0.05, 0.02), "protrude": 0.007},
@@ -146,7 +146,7 @@ COLLIDERS = ("spine_02", "spine_03", "neck_01", "head", "clavicle_l", "clavicle_
 HAIR_LOOK = {"root": "#6a1f03", "mid": "#862907", "tip": "#9f3a0a", "tie": "#4a2d1c", "lash": "#1c0f0b"}
 
 OUTFIT = {
-    "top": {"segments": 56, "rows": 20, "bottom": ("breast_l", 1.0, -0.06), "top": ("breast_l", 1.0, 0.035), "dip": 0.0, "underarm": 0.045, "sag": 0.012, "lift": 0.0071, "puff": 0.003, "tension": 1.0},
+    "top": {"segments": 56, "rows": 20, "bottom": ("breast_l", 1.0, -0.08), "top": ("breast_l", 1.0, 0.035), "dip": 0.0, "underarm": 0.045, "sag": 0.012, "lift": 0.0071, "puff": 0.003, "tension": 1.0},
     "belt": {"segments": 48, "bottom": ("torso", 0.035, 0.0), "top": ("torso", 0.1, 0.0), "lift": 0.011},
     "skirt": {"panels": 10, "columns": 7, "gap": 3.0, "rows": 11, "top": ("torso", 0.07, 0.0), "length_front": 0.24, "length_back": 0.3, "lift": 0.016,
               "flare": 0.07},
