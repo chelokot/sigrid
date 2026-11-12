@@ -377,8 +377,9 @@ def _strand(chains, key, strand, bones):
 def shell(head, sculpt):
     offset = sculpt["verts"] - head.centre
     along = ((np.degrees(np.arctan2(offset[:, 1], offset[:, 2])) + 135) % 360 - 45) / 225
-    flow = np.stack([offset[:, 0] / 0.06, along], 1)
-    return [Part("hair_shell", "hair", sculpt["verts"], sculpt["faces"], flow[sculpt["faces"]], ["head"])], sculpt["root"]
+    part = Part("hair_shell", "hair", sculpt["verts"], sculpt["faces"], np.stack([offset[:, 0] / 0.06, along], 1)[sculpt["faces"]], ["head"])
+    part.flows = [tuple(map(tuple, corners)) for corners in (sculpt["flow"] / [np.pi / 2, 1])[sculpt["faces"]]]
+    return [part], sculpt["root"]
 
 
 def hairstyle(head, sculpt):
@@ -429,7 +430,7 @@ def paint(material, flow, look):
     color = mid + (root - mid) * np.clip(1 - along / 0.18, 0, 1) + (tip - mid) * np.clip((along - 0.55) / 0.45, 0, 1)
     ridge = np.abs(((u + 0.5) % 1.0) - 0.5)
     shine = np.where(material == "hair", 0.16 * np.exp(-(ridge / 0.07) ** 2), 0.0)
-    fibre = 0.95 + 0.03 * np.sin(u * 2 * np.pi * 29 + v * 4) + 0.02 * np.sin(u * 2 * np.pi * 53 - v * 7)
+    fibre = 0.95 + 0.07 * np.sin(u * 2 * np.pi * 5 + v * 3) + 0.03 * np.sin(u * 2 * np.pi * 29 + v * 4) + 0.02 * np.sin(u * 2 * np.pi * 53 - v * 7)
     color = color * (fibre + shine)[:, None]
     color = np.where((material == "lash")[:, None], lash, color)
     return np.where((material == "tie")[:, None], tie, color)

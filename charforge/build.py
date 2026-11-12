@@ -20,18 +20,18 @@ def protect_mask(body):
 
 
 def part_object(name, parts, armature):
-    verts, faces, uvs, materials = [], [], [], []
+    verts, faces, uvs, flows, materials = [], [], [], [], []
     for part in parts:
         base = len(verts)
         verts.extend(part.verts)
         faces.extend(tuple(i + base for i in f) for f in part.faces)
         uvs.extend(part.uvs)
+        flows.extend(part.flows)
         materials.extend([part.material] * len(part.faces))
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(np.array(verts).tolist(), [], faces)
-    flat = np.array([c for uv in uvs for c in uv], float).ravel()
-    for layer in ("UVMap", "Flow"):
-        mesh.uv_layers.new(name=layer).data.foreach_set("uv", flat)
+    for layer, corners in (("UVMap", uvs), ("Flow", flows)):
+        mesh.uv_layers.new(name=layer).data.foreach_set("uv", np.array([c for uv in corners for c in uv], float).ravel())
     mesh.uv_layers.active = mesh.uv_layers["UVMap"]
     mesh.update()
     obj = bpy.data.objects.new(name, mesh)

@@ -145,7 +145,7 @@ def paint(body, frames, eyes, look, size):
     color = _over(color, c["blush"], 0.25 * _gauss(pos, bridge + [0, -0.02, -0.012], 0.008))
     for centre in (left, right):
         side = np.sign(centre[0])
-        color = _over(color, c["contour"], 0.16 * _gauss(pos, centre + [side * 0.034, 0.012, -0.05], 0.011))
+        color = _over(color, c["contour"], 0.07 * _gauss(pos, centre + [side * 0.034, 0.012, -0.05], 0.011))
         color = _over(color, c["contour"], 0.12 * _gauss(pos, centre + [-side * 0.019, -0.012, -0.022], 0.005))
         color = color * (1 + 0.06 * _gauss(pos, centre + [side * 0.022, -0.012, -0.022], 0.008))[:, None]
     color = color * (1 + 0.06 * _gauss(pos, bridge + [0, -0.012, 0.004], 0.006))[:, None]
@@ -182,7 +182,7 @@ def paint(body, frames, eyes, look, size):
         low = _curve(lower, lower[:, 0] * side, 10)
         color[near] = _over(color[near], c["lash"], 0.35 * texture._coverage(_stroke(pos[near], low, np.full(10, 0.0006)), 0.0006))
         brow = np.array([centre + [side * dx, 0.0, dz] for dx, dz in look["brow"]["path"]])
-        front = near & (nrm[:, 1] < -0.2) & (pos[:, 1] < centre[1])
+        front = near & (nrm[:, 1] < -0.2)
         cover = texture._coverage(_stroke(pos[front][:, [0, 2]], brow[:, [0, 2]], look["brow"]["width"]), 0.0015)
         color[front] = _over(color[front], c["brow"], 0.92 * cover)
     return pix, np.clip(color, 0, 1)

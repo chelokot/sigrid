@@ -22,6 +22,7 @@ class Part:
         self.verts = np.asarray(verts, float)
         self.faces = [tuple(f) for f in faces]
         self.uvs = [tuple(map(tuple, uv)) for uv in uvs]
+        self.flows = self.uvs
         self.bones = bones
 
 
