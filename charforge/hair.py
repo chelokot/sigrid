@@ -374,9 +374,16 @@ def _strand(chains, key, strand, bones):
     return parts
 
 
-def hairstyle(head):
+def shell(head, sculpt):
+    offset = sculpt["verts"] - head.centre
+    along = ((np.degrees(np.arctan2(offset[:, 1], offset[:, 2])) + 135) % 360 - 45) / 225
+    flow = np.stack([offset[:, 0] / 0.06, along], 1)
+    return [Part("hair_shell", "hair", sculpt["verts"], sculpt["faces"], flow[sculpt["faces"]], ["head"])], sculpt["root"]
+
+
+def hairstyle(head, sculpt):
     spec = head.spec
-    parts, root = sweep(head, spec["sweep"]) if "sweep" in spec else clumps(head)
+    parts, root = shell(head, sculpt) if "mesh" in spec else sweep(head, spec["sweep"]) if "sweep" in spec else clumps(head)
     parts.append(cap(head))
     if "bun" in spec:
         bun_direction = _direction(np.radians(spec["bun"]["theta"]), np.radians(spec["bun"]["elevation"]))

@@ -39,7 +39,7 @@ TARGETS = {
     "arms/l-lowerarm-muscle-incr": 0.3,
 }
 
-LOWPOLY = {"ratio": 0.12, "facets": 1.0, "cloth": 0.2, "smooth": {"breast": 0.4},
+LOWPOLY = {"ratio": 0.12, "facets": 1.0, "cloth": 0.2, "smooth": {"breast": 0.4, "head": 0.5},
            "keep": ("hand", "thumb", "index", "middle", "ring", "pinky", "foot", "ball", "breast"), "crotch": 0.06}
 
 PARTS = {"Eye_L": "helper-l-eye", "Eye_R": "helper-r-eye"}
@@ -56,8 +56,8 @@ PROPORTIONS = {
 
 INFLATE = []
 
-SCULPT = {"offsets": "sigrid_sculpt.npy", "amount": {"spine": 0.5, "neck": 0.5, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "breast": 0.5, "pelvis": 0.25, "thigh": 0.3, "calf": 0.5}, "detail": "sigrid_detail.npy",
-          "strength": {"spine": 0.5, "neck": 0.1, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "breast": 0.2, "pelvis": 0.3, "thigh": 0.5, "calf": 0.5}}
+SCULPT = {"offsets": "sigrid_sculpt.npy", "socket": 0.03, "amount": {"head": 1.0, "spine": 0.5, "neck": 0.5, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "breast": 0.5, "pelvis": 0.25, "thigh": 0.3, "calf": 0.5}, "detail": "sigrid_detail.npy",
+          "strength": {"head": 1.0, "spine": 0.5, "neck": 0.1, "clavicle": 0.5, "upperarm": 0.5, "lowerarm": 0.5, "breast": 0.2, "pelvis": 0.3, "thigh": 0.5, "calf": 0.5}}
 
 MUSCLES = [
     {"anchor": ("torso", 0.47, 14), "size": (0.05, 0.05, 0.02), "protrude": 0.007},
@@ -100,13 +100,14 @@ HAIR = {
     "centre": (0.0, 0.085, 0.02),
     "lift": 0.007,
     "hairline": [(0, 0.0812), (25, 0.0772), (40, 0.045), (50, 0.022), (62, 0.006), (76, 0.0012), (86, 0.018), (105, 0.016), (122, -0.0052), (145, -0.065), (180, -0.085)],
+    "mesh": "sigrid_hair.npz",
     "gather": (191.4198, -0.0653),
     "seed": 3,
     "facets": 0.75,
     "sweep": {"twist": 54.5541, "part": 20.7662, "front": 0.0444, "spread": 96.2323, "wrap": 80, "root": 0.2289, "columns": 16, "temple": (42, 120), "temple_columns": 10, "arch": 0.01, "rows": 10, "thickness": 0.0246, "sides": 0.5236, "groove": 0.005, "jitter": 0.4, "ramp": 0.15, "taper": 0.9256},
-    "lock": {"path": [(0.01, -0.01, 0.08), (0.035, -0.025, 0.055), (0.058, -0.02, 0.03), (0.07, -0.005, 0.005)], "radius": 0.011, "sides": (-1,), "hang": 3, "bones": 3},
+    "lock": {"path": [(0.01, -0.01, 0.08), (0.035, -0.025, 0.055), (0.058, -0.02, 0.03), (0.07, -0.005, 0.005)], "radius": 0.011, "sides": (), "hang": 3, "bones": 3},
     "braid": {"bones": 6, "side": 1, "radius": (0.0326, 0.0121), "lobes": 18, "clearance": 0.005, "settle": 0.08, "samples": 40,
-              "anchors": [(0.05, 0.12, -0.13), (0.09, 0.07, -0.19), (0.12, 0.02, -0.24)],
+              "anchors": [(0.11, 0.05, -0.19), (0.125, 0.02, -0.24)],
               "drape": [(0.154, -0.2341), (0.159, -0.3141), (0.154, -0.3941)]},
 }
 

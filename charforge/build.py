@@ -84,6 +84,10 @@ def bake_flow(name, targets, painter, size, path):
     return image(name, texture.dilate(pixels, filled, 8), path)
 
 
+def asset(char, name):
+    return np.load(os.path.join(os.path.dirname(char.__file__), name))
+
+
 def regions(body, spec):
     names, w = rig.read_weights(body)
     return sum(value * w[:, [j for j, n in enumerate(names) if n.startswith(prefix)]].sum(1) for prefix, value in spec.items())
@@ -99,7 +103,11 @@ def base(char):
     muscles.inflate(body, frames, *rig.read_weights(body), char.INFLATE)
     muscles.sculpt(body, GridField(body), frames, char.MUSCLES, protect_mask(body))
     skin.vulva(body, char.SKIN["vulva"])
-    _set_vertices(body, _vertices(body) + regions(body, char.SCULPT["amount"])[:, None] * np.load(os.path.join(os.path.dirname(char.__file__), char.SCULPT["offsets"])))
+    shift = regions(body, char.SCULPT["amount"])[:, None] * asset(char, char.SCULPT["offsets"])
+    for eye in helpers.values():
+        socket = np.linalg.norm(_vertices(body) - _vertices(eye).mean(0), axis=1) < char.SCULPT["socket"]
+        _set_vertices(eye, _vertices(eye) + shift[socket].mean(0))
+    _set_vertices(body, _vertices(body) + shift)
     return body, armature, frames, eyes.eyeballs([helpers["Eye_L"], helpers["Eye_R"]], char.EYES["radius_scale"])
 
 
@@ -110,8 +118,7 @@ def lowpoly(body, char, centres):
         return (w[:, [j for j, n in enumerate(names) if n.startswith(char.LOWPOLY["keep"])]].sum(1) > 0.5) | crotch | face.features(body, centres, char.FACE["keep"])
 
     subdivide(body, keep())
-    detail = np.load(os.path.join(os.path.dirname(char.__file__), char.SCULPT["detail"]))
-    _set_vertices(body, _vertices(body) + regions(body, char.SCULPT["strength"])[:, None] * texture.sample(body, detail))
+    _set_vertices(body, _vertices(body) + regions(body, char.SCULPT["strength"])[:, None] * texture.sample(body, asset(char, char.SCULPT["detail"])))
     decimate(body, char.LOWPOLY["ratio"], keep())
     names, w = rig.read_weights(body)
     rig.write_weights(body, names, w / w.sum(1, keepdims=True))
@@ -131,7 +138,7 @@ def main():
     field = GridField(body)
 
     head = hair.Head(field, [c for _, c, _ in balls], char.HAIR)
-    hair_parts, chains = hair.hairstyle(head)
+    hair_parts, chains = hair.hairstyle(head, asset(char, char.HAIR["mesh"]))
     centres = [c for _, c, _ in balls]
     hair_parts += hair.lashes(skin.upper_lids(body, centres), centres, char.HAIR["lashes"])
     owners = np.concatenate([[part.bones[0]] * len(part.verts) for part in hair_parts])
