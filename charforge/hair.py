@@ -121,6 +121,78 @@ def cap(head, columns=64, rows=8):
     return Part("hair_cap", "hair_base", verts, faces, uvs, ["head"])
 
 
+def _theta(direction):
+    return np.arctan2(direction[0], -direction[1])
+
+
+def _arc(start, via, end, t):
+    normal = np.cross(via - start, end - start)
+    normal /= np.linalg.norm(normal)
+    centre = (normal @ start) * normal
+    first, second = start - centre, np.cross(normal, start - centre)
+    angle = lambda d: np.arctan2((d - centre) @ second, (d - centre) @ first) % (2 * np.pi)
+    total = angle(end) if angle(via) < angle(end) else angle(end) - 2 * np.pi
+    turn = np.multiply.outer(t, total)
+    return centre + np.cos(turn)[..., None] * first + np.sin(turn)[..., None] * second
+
+
+def _spin(direction, axis, angle):
+    return direction * np.cos(angle) + np.cross(axis, direction) * np.sin(angle) + axis * (axis @ direction) * (1 - np.cos(angle))
+
+
+def _sheet(head, name, strands, gather, spec):
+    rows = spec["rows"]
+    covered = lambda d: head.hit(d)[2] >= head.hairline(_theta(d))
+    probe = np.linspace(0.0, 1.0, 64)
+    jitter = np.random.default_rng(head.spec["seed"]).uniform(1 - spec["jitter"], 1 + spec["jitter"], len(strands))
+    grid = np.zeros((rows, len(strands), 3))
+    for i, (start, via, end, thickness) in enumerate(strands):
+        begin = probe[next((k for k, d in enumerate(_arc(start, via, end, probe)) if covered(d)), -1)]
+        along = np.linspace(0.0, 1.0, rows)
+        for k, (t, direction) in enumerate(zip(along, _arc(start, via, end, begin + along * (1 - begin)))):
+            direction = _spin(direction, gather, np.radians(spec["twist"]) * _smoothstep((t - 0.3) / 0.7))
+            swell = np.sin(np.pi / 2 * min(t / spec["ramp"], 1.0)) * (1 - _smoothstep((t - spec["taper"]) / (1 - spec["taper"])))
+            grid[k, i] = head.hit(direction, head.spec["lift"] + (thickness * jitter[i] - spec["groove"] * (i % 2)) * swell)
+    columns = len(strands)
+    faces, uvs = [], []
+    for k in range(rows - 1):
+        for i in range(columns - 1):
+            faces.append((k * columns + i, k * columns + i + 1, (k + 1) * columns + i + 1, (k + 1) * columns + i))
+            uvs.append(((i / 2, k / rows), ((i + 1) / 2, k / rows), ((i + 1) / 2, (k + 1) / rows), (i / 2, (k + 1) / rows)))
+    return Part(name, "hair", grid.reshape(-1, 3), faces, uvs, ["head"])
+
+
+def sweep(head, spec):
+    gather = head.direction_at(np.radians(head.spec["gather"][0]), head.eye[2] + head.spec["gather"][1])
+    knot = np.array([0.0, 0.0, 1.0]) - gather[2] * gather
+    knot /= np.linalg.norm(knot)
+    sideways = np.cross(gather, knot)
+
+    def ring(around):
+        end = gather + spec["root"] * (np.cos(around) * knot + np.sin(around) * sideways)
+        return end / np.linalg.norm(end)
+
+    part = np.radians(spec["part"])
+    front = head.direction_at(part, head.hairline(part) - spec["front"])
+    axis = (gather - front) / np.linalg.norm(gather - front)
+    up = np.array([0.0, 0.0, 1.0]) - axis[2] * axis
+    up /= np.linalg.norm(up)
+    side = np.cross(axis, up)
+    top = [(front, np.cos(phi) * up + np.sin(phi) * side, ring(phi * np.radians(spec["wrap"]) / np.radians(spec["spread"])),
+            spec["thickness"] * (spec["sides"] + (1 - spec["sides"]) * np.cos(phi) ** 2))
+           for phi in np.radians(np.linspace(-spec["spread"], spec["spread"], spec["columns"]))]
+    parts = [_sheet(head, "hair_top", top, gather, spec)]
+    for sign in (1, -1):
+        strands = []
+        for theta in np.radians(np.linspace(*spec["temple"], spec["temple_columns"])):
+            start = head.direction_at(sign * theta, head.hairline(theta))
+            middle = (theta + np.radians(head.spec["gather"][0])) / 2
+            via = head.direction_at(sign * middle, head.eye[2] + spec["arch"])
+            strands.append((start, via, ring(sign * np.radians(spec["wrap"])), spec["thickness"] * spec["sides"]))
+        parts.append(_sheet(head, "hair_side", strands[::sign], gather, spec))
+    return parts, head.hit(gather, head.spec["lift"])
+
+
 def lock(head, spec, side):
     control = [head.eye + np.array(p) * [side, 1, 1] for p in spec["path"]]
     lifted = sdf.push_out(head.field, catmull_rom(control, 10), head.spec["lift"] + 0.003)
@@ -145,7 +217,7 @@ def _along(path, s):
 
 
 def _ties(point, tangent, radius, count, width=0.005):
-    return [curve_loft("hair_tie", "tie", [point + tangent * (0.007 * i - width / 2), point + tangent * (0.007 * i + width / 2)], [radius] * 2, 8, ["head"])
+    return [curve_loft("hair_tie", "tie", [point + tangent * (1.3 * width * i - width / 2), point + tangent * (1.3 * width * i + width / 2)], [radius] * 2, 8, ["head"])
             for i in range(count)]
 
 
@@ -180,16 +252,9 @@ def tail(path, radius, segments, tip):
         r = radius[0] + (radius[1] - radius[0]) * s / total
         t = np.linspace(0, 1, 7)
         parts.append(curve_loft("tail_bulb", "hair", points, r * (0.45 + 0.55 * np.sin(np.pi * t) ** 0.5), 8, ["head"], up=(0.0, 0.0, 1.0)))
-        parts += _ties(points[0], tangents[0], r[0] * 0.58, 1)
+        parts += _ties(points[0], tangents[0], r[0] * 0.66, 2, 0.008)
     end, tangent, _ = _along(path, total)
-    return parts + _ties(end, tangent, radius[1] * 0.58, 1) + [_tip(end, tangent, radius[1] * 0.7)]
-
-
-def _fibonacci(count):
-    k = np.arange(count) + 0.5
-    z = 1 - 2 * k / count
-    phi = np.pi * (3 - np.sqrt(5)) * k
-    return np.stack([np.sqrt(1 - z * z) * np.cos(phi), np.sqrt(1 - z * z) * np.sin(phi), z], 1)
+    return parts + _ties(end, tangent, radius[1] * 0.66, 2, 0.008) + [_tip(end, tangent, radius[1] * 0.7)]
 
 
 def _smoothstep(x):
@@ -197,33 +262,55 @@ def _smoothstep(x):
     return x * x * (3 - 2 * x)
 
 
-def scales(head, spec, bun_direction, gather_direction):
+def _rings(head, spec, axis):
+    u = np.cross(axis, [1.0, 0.0, 0.0])
+    u /= np.linalg.norm(u)
+    v = np.cross(axis, u)
+    directions, radii = [], []
+    angle, row = np.radians(spec["bun_clear"]), 0
+    while angle < np.radians(spec["reach"]):
+        grow = _smoothstep((angle - np.radians(spec["bun_clear"])) / np.radians(spec["grow"]))
+        radius = spec["radius"][0] + (spec["radius"][1] - spec["radius"][0]) * grow
+        reach = np.linalg.norm(head.hit(np.cos(angle) * axis + np.sin(angle) * u) - head.centre)
+        count = int(round(2 * np.pi * np.sin(angle) * reach / (2 * radius * spec["spacing"])))
+        turn = 2 * np.pi * (np.arange(count) + 0.5 * (row % 2)) / count
+        directions.extend(np.cos(angle) * axis + np.sin(angle) * (np.outer(np.cos(turn), u) + np.outer(np.sin(turn), v)))
+        radii.extend([radius] * count)
+        angle += 2 * radius * spec["length"] * spec["overlap"] / reach
+        row += 1
+    return np.array(directions), np.array(radii)
+
+
+def _petals(head, spec):
+    radius = spec["petals"]["radius"]
+    reach = np.linalg.norm(head.hit(_direction(0.0, 0.0)) - head.centre)
+    limit = np.radians(spec["petals"]["span"])
+    thetas = np.linspace(-limit, limit, int(round(2 * limit * reach / (2 * radius * spec["spacing"]))))
+    return np.array([head.direction_at(t, head.hairline(t) + radius * spec["length"] * spec["petals"]["stretch"]) for t in thetas])
+
+
+def scales(head, spec, bun_direction):
     lift = head.spec["lift"]
-    directions = _fibonacci(spec["candidates"])
+    directions, radius = _rings(head, spec, bun_direction)
     surface = sdf.march(head.field, head.centre, directions, lift, 0.25)
     theta = np.arctan2(directions[:, 0], -directions[:, 1])
-    low = _smoothstep((surface[:, 2].max() - surface[:, 2]) / (surface[:, 2].max() - head.eye[2] - spec["floor"]))
-    radius = spec["radius"][0] + (spec["radius"][1] - spec["radius"][0]) * low
-    margin = np.minimum(surface[:, 2] - np.array([head.hairline(t) for t in theta]), surface[:, 2] - head.eye[2] - spec["floor"]) - radius * spec["edge"]
-    keep = (margin > 0) & (directions @ bun_direction < np.cos(np.radians(spec["bun_clear"])))
-    directions, surface, margin, radius, theta = directions[keep], surface[keep], margin[keep], radius[keep], theta[keep]
-    rng = np.random.default_rng(head.spec["seed"])
-    chosen = []
-    for i in np.argsort(margin + rng.uniform(0, spec["shuffle"], len(margin))):
-        if all(np.linalg.norm(surface[i] - surface[j]) > spec["spacing"] * (radius[i] + radius[j]) / 2 for j in chosen):
-            chosen.append(i)
-    directions, surface, radius, theta = directions[chosen], surface[chosen], radius[chosen], theta[chosen]
+    petals = _petals(head, spec)
+    edge = sdf.march(head.field, head.centre, petals, lift, 0.25)
+    clear = np.linalg.norm(surface[:, None] - edge[None], axis=2).min(1) > (radius + spec["petals"]["radius"]) * spec["petals"]["clear"]
+    keep = clear & (np.minimum(surface[:, 2] - np.array([head.hairline(t) for t in theta]), surface[:, 2] - head.eye[2] - spec["floor"]) > radius * spec["edge"])
+    directions, surface = np.vstack([directions[keep], petals]), np.vstack([surface[keep], edge])
+    stretch = np.concatenate([np.ones(keep.sum()), np.full(len(petals), spec["petals"]["stretch"])])
+    radius = np.concatenate([radius[keep], np.full(len(petals), spec["petals"]["radius"])])
     normals = sdf.gradient(head.field, surface)
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-    toward = np.maximum(_smoothstep((np.degrees(np.arcsin(directions[:, 2])) - spec["split"][0]) / (spec["split"][1] - spec["split"][0])),
-                        _smoothstep((np.cos(theta) - spec["front"][0]) / (spec["front"][1] - spec["front"][0])))
-    target = toward[:, None] * bun_direction + (1 - toward[:, None]) * gather_direction - directions
+    rng = np.random.default_rng(head.spec["seed"])
+    target = bun_direction - directions
     flow = target - (target * normals).sum(1, keepdims=True) * normals
     flow /= np.linalg.norm(flow, axis=1, keepdims=True)
     turn = np.radians(rng.uniform(-spec["jitter"], spec["jitter"], len(flow)))[:, None]
     flow = flow * np.cos(turn) + np.cross(normals, flow) * np.sin(turn)
     x = np.linspace(-1.0, 1.0, len(spec["profile"]))
-    spine = surface[:, None] + flow[:, None] * (radius * spec["length"])[:, None, None] * x[None, :, None]
+    spine = surface[:, None] + flow[:, None] * (radius * stretch * spec["length"])[:, None, None] * x[None, :, None]
     rays = spine - head.centre
     rays /= np.linalg.norm(rays, axis=2, keepdims=True)
     spine = sdf.march(head.field, head.centre, rays.reshape(-1, 3), lift, 0.25).reshape(spine.shape)
@@ -245,9 +332,9 @@ def bun(head, spec):
     width = radius * np.sin(np.pi / spec["lobes"]) * 1.45
     for phi in 2 * np.pi * np.arange(spec["lobes"]) / spec["lobes"]:
         out = np.cos(phi) * u + np.sin(phi) * v
-        alphas = np.radians(np.linspace(150, 8, 7))
-        points = [centre + radius * (np.cos(a) * axis + np.sin(a) * out) for a in alphas]
-        parts.append(curve_loft("bun_lobe", "hair", points, width * np.array([0.55, 0.95, 1.0, 0.95, 0.8, 0.55, 0.3]), 6, ["head"], up=out, squash=0.9))
+        alphas = np.radians(np.linspace(150, 0, 7))
+        points = [centre + radius * (spec["flat"] * np.cos(a) * axis + np.sin(a) * out) for a in alphas]
+        parts.append(curve_loft("bun_lobe", "hair", points, width * np.array([0.55, 0.95, 1.0, 1.0, 0.92, 0.76, 0.5]), 6, ["head"], up=out, squash=0.9))
     band = centre - axis * radius * spec["band"][0]
     neck = curve_loft("bun_neck", "hair", [base - axis * radius * 0.3, band], [radius * spec["band"][1] * 0.95] * 2, 8, ["head"])
     return parts + [neck] + _ties(band, axis, radius * spec["band"][1], 1, spec["band"][2])
@@ -265,7 +352,7 @@ def braid_path(head, body_field, root, spec, side):
     rested = []
     ys = np.linspace(-0.35, 0.25, 1200)
     for x, z in spec["drape"]:
-        points = np.stack([np.full_like(ys, x * side), ys, np.full_like(ys, z)], -1)
+        points = np.stack([np.full_like(ys, x * side), ys, np.full_like(ys, head.eye[2] + z)], -1)
         hits = np.nonzero(sdf.evaluate(body_field, points) < spec["radius"][1] + spec["clearance"])[0]
         rested.append(points[hits[0]])
     path = catmull_rom(control + rested, spec["samples"])
@@ -289,19 +376,22 @@ def _strand(chains, key, strand, bones):
 
 def hairstyle(head):
     spec = head.spec
-    parts, root = clumps(head)
-    bun_direction = _direction(np.radians(spec["bun"]["theta"]), np.radians(spec["bun"]["elevation"]))
-    gather_direction = (root - head.centre) / np.linalg.norm(root - head.centre)
-    parts += [cap(head)] + scales(head, spec["scales"], bun_direction, gather_direction) + bun(head, spec["bun"])
+    parts, root = sweep(head, spec["sweep"]) if "sweep" in spec else clumps(head)
+    parts.append(cap(head))
+    if "bun" in spec:
+        bun_direction = _direction(np.radians(spec["bun"]["theta"]), np.radians(spec["bun"]["elevation"]))
+        parts += scales(head, spec["scales"], bun_direction) + bun(head, spec["bun"])
     chains = {}
     side_name = {1: "_l", -1: "_r"}
     for side in spec["lock"]["sides"]:
         parts += _strand(chains, "braid_lock" + side_name[side], lock(head, spec["lock"], side), spec["lock"]["bones"])
-    for side in (1, -1):
-        parts += _strand(chains, "braid_temple" + side_name[side], temple(head, spec["temple"], side), spec["temple"]["bones"])
+    if "temple" in spec:
+        for side in (1, -1):
+            parts += _strand(chains, "braid_temple" + side_name[side], temple(head, spec["temple"], side), spec["temple"]["bones"])
     tail_spec = spec["braid"]
     path = braid_path(head, head.field, root, tail_spec, tail_spec["side"])
-    parts += _strand(chains, "braid", (tail(path, tail_spec["radius"], tail_spec["segments"], tail_spec["tip"]), path), tail_spec["bones"])
+    plait = braid(path, tail_spec["radius"], tail_spec["lobes"], tail_spec["side"]) if "lobes" in tail_spec else tail(path, tail_spec["radius"], tail_spec["segments"], tail_spec["tip"])
+    parts += _strand(chains, "braid", (plait, path), tail_spec["bones"])
     return parts, chains
 
 

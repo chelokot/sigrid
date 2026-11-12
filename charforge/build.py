@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 
 from charforge import human, muscles, proportion, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout
-from charforge.mesher import GridField, _vertices, decimate, select, soften, vertex_normals
+from charforge.mesher import GridField, _set_vertices, _vertices, decimate, select, soften, vertex_normals
 
 PROTECTED = ("head", "neck", "hand", "foot", "ball", "thumb", "index", "middle", "ring", "pinky")
 
@@ -84,6 +84,11 @@ def bake_flow(name, targets, painter, size, path):
     return image(name, texture.dilate(pixels, filled, 8), path)
 
 
+def regions(body, spec):
+    names, w = rig.read_weights(body)
+    return sum(value * w[:, [j for j, n in enumerate(names) if n.startswith(prefix)]].sum(1) for prefix, value in spec.items())
+
+
 def base(char):
     body, armature = human.create(char)
     helpers = human.split(body, char.PARTS)
@@ -93,20 +98,16 @@ def base(char):
     frames = human.Frames(armature)
     muscles.inflate(body, frames, *rig.read_weights(body), char.INFLATE)
     muscles.sculpt(body, GridField(body), frames, char.MUSCLES, protect_mask(body))
-    muscles.define(body, protect_mask(body), **char.DEFINITION)
     skin.vulva(body, char.SKIN["vulva"])
+    _set_vertices(body, _vertices(body) + regions(body, char.SCULPT["amount"])[:, None] * np.load(os.path.join(os.path.dirname(char.__file__), char.SCULPT["offsets"])))
     return body, armature, frames, eyes.eyeballs([helpers["Eye_L"], helpers["Eye_R"]], char.EYES["radius_scale"])
 
 
 def lowpoly(body, char, centres):
     region = lambda names, w, prefixes: w[:, [j for j, n in enumerate(names) if n.startswith(prefixes)]].sum(1) > 0.5
-    crotch = lambda: np.linalg.norm(_vertices(body) - skin.anus(_vertices(body), char.SKIN["vulva"]), axis=1) < char.LOWPOLY["crotch"]
-    features = lambda: face.features(body, centres, char.FACE["keep"])
+    crotch = np.linalg.norm(_vertices(body) - skin.anus(_vertices(body), char.SKIN["vulva"]), axis=1) < char.LOWPOLY["crotch"]
     names, w = rig.read_weights(body)
-    decimate(body, char.LOWPOLY["front_ratio"], region(names, w, char.LOWPOLY["keep"]) | crotch() | features())
-    names, w = rig.read_weights(body)
-    front = region(names, w, char.LOWPOLY["front"]) & (vertex_normals(body)[:, 1] < -0.25)
-    decimate(body, char.LOWPOLY["ratio"] / char.LOWPOLY["front_ratio"], region(names, w, char.LOWPOLY["keep"]) | front | crotch() | features())
+    decimate(body, char.LOWPOLY["ratio"], region(names, w, char.LOWPOLY["keep"]) | crotch | face.features(body, centres, char.FACE["keep"]))
     names, w = rig.read_weights(body)
     rig.write_weights(body, names, w / w.sum(1, keepdims=True))
     smooth = sum(amount * np.clip(2 * w[:, [j for j, n in enumerate(names) if n.startswith(prefix)]].sum(1), 0, 1) for prefix, amount in char.LOWPOLY["smooth"].items())
@@ -171,7 +172,7 @@ def main():
         texture.unwrap(obj)
         if name in char.OUTFIT_SOLID:
             materials = solidify(obj, char.OUTFIT_SOLID[name], materials)
-        soften(obj, np.full(len(obj.data.vertices), char.LOWPOLY["facets"]))
+        soften(obj, np.full(len(obj.data.vertices), char.LOWPOLY["cloth"]))
         rig.transfer_weights(body, obj, char.OUTFIT_BONES[name])
         garments.append((obj, materials))
 
@@ -189,19 +190,23 @@ def main():
     for obj, _ in garments:
         obj.data.materials.append(outfit_material)
         obj.data.uv_layers.remove(obj.data.uv_layers["Flow"])
-    for obj, img, roughness in ((body, skin_img, char.SKIN_MATERIAL["roughness"]), (hair_obj, hair_img, 0.55)):
+    for obj, img, spec in ((body, skin_img, char.SKIN_MATERIAL), (hair_obj, hair_img, char.HAIR_MATERIAL)):
         material = render.atlas_material(img)
         material.name = obj.name
-        material.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = roughness
+        material.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = spec["roughness"]
+        material.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = spec["specular"]
         obj.data.materials.clear()
         obj.data.materials.append(material)
+    detail = np.load(os.path.join(os.path.dirname(char.__file__), char.SCULPT["detail"]))
+    normal_img = texture.bake_normals(body, detail["verts"], detail["faces"], 2048, out + "_normal.png", char.SCULPT["reach"], regions(body, char.SCULPT["strength"]))
+    render.normal_map(body.data.materials[0], normal_img)
     skin_shader = body.data.materials[0].node_tree.nodes["Principled BSDF"]
     skin_shader.inputs["Subsurface Weight"].default_value = char.SKIN_MATERIAL["subsurface"]
     skin_shader.inputs["Subsurface Radius"].default_value = char.SKIN_MATERIAL["radius"]
     skin_shader.inputs["Subsurface Scale"].default_value = char.SKIN_MATERIAL["scale"]
     eye_material = render.atlas_material(eye_img)
     eye_material.name = "Eyes"
-    eye_material.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.12
+    eye_material.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = char.EYES["roughness"]
     for ball, _, _ in balls:
         ball.data.materials.append(eye_material)
     hair_obj.data.uv_layers.remove(hair_obj.data.uv_layers["Flow"])

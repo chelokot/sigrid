@@ -1,4 +1,3 @@
-from itertools import product
 
 import bpy
 import numpy as np
@@ -73,28 +72,6 @@ def lid_margins(body, centres):
     return margins
 
 
-def _hash(cells, seed):
-    x = cells.astype(np.uint64) * np.array([73856093, 19349663, 83492791], np.uint64)
-    h = x[:, 0] ^ x[:, 1] ^ x[:, 2] ^ np.uint64(seed * 2654435761)
-    out = []
-    for k in range(5):
-        h = (h ^ (h >> np.uint64(13))) * np.uint64(1274126177) + np.uint64(k * 40503)
-        out.append((h >> np.uint64(40)).astype(np.float64) / float(1 << 24))
-    return np.stack(out, 1)
-
-
-def _spots(pos, cell, radius, density, seed):
-    base = np.floor(pos / cell).astype(np.int64)
-    best = np.full(len(pos), np.inf)
-    for offset in product((-1, 0, 1), repeat=3):
-        cells = base + offset
-        h = _hash(cells + (1 << 20), seed)
-        centre = (cells + h[:, :3]) * cell
-        scaled = np.linalg.norm(pos - centre, axis=1) / (radius * (0.5 + h[:, 3]))
-        best = np.minimum(best, np.where(h[:, 4] < density, scaled, np.inf))
-    return np.clip(1.5 - best, 0, 1)
-
-
 def _gauss(pos, centre, sigma):
     return np.exp(-np.sum((pos - centre) ** 2, axis=1) / (2 * sigma ** 2))
 
@@ -161,10 +138,6 @@ def paint(body, frames, eyes, look, size):
     color *= (1 + np.clip(-look["cavity"] * attributes[:, 0], 0, 0.06))[:, None]
     (left, radius), (right, _) = eyes
     bridge = (left + right) / 2 + [0, -0.012, -0.018]
-    face = np.exp(-(((pos - bridge) / [0.034, 0.03, 0.022]) ** 2).sum(1) / 2) * (nrm[:, 1] < -0.1)
-    shoulders = np.clip((pos[:, 2] - 1.2) / 0.15, 0, 1) * (pos[:, 2] < 1.5) * np.clip(np.abs(pos[:, 0]) / 0.12, 0, 1)
-    freckles = _spots(pos, 0.0038, 0.00075, 0.5, 7) * face * 0.7 + _spots(pos, 0.009, 0.0011, 0.22, 11) * shoulders * 0.35
-    color = _over(color, c["freckle"], np.clip(freckles, 0, 1))
     blush = look["blush"]
     for centre in (left, right):
         cheek = centre + np.array(blush["offset"]) * [np.sign(centre[0]), 1, 1]

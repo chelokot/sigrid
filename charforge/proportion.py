@@ -3,7 +3,7 @@ import numpy as np
 from mathutils import Vector
 
 from . import rig
-from .mesher import _vertices, _set_vertices, select
+from .mesher import _vertices, _set_vertices, keep_apart, select
 from .motion import monotone
 from .skeleton import Frame
 
@@ -53,11 +53,18 @@ def reshape(armature, meshes, spec):
             return torso
         if name[:-2] in spec["limbs"]:
             return _limb(Frame(head, tail), spec["limbs"][name[:-2]])
-        if name == "head":
-            return _scaled(head, spec["head"])
+        if name.rstrip("_lr") in spec["scale"]:
+            return _scaled(head, spec["scale"][name.rstrip("_lr")])
         return lambda points: points
 
+    def scaled_root(name):
+        while name is not None and name.rstrip("_lr") not in spec["scale"]:
+            name = bones[name][2]
+        return name
+
     def warp(name):
+        if scaled_root(name) not in (None, name):
+            return warp(scaled_root(name))
         if name not in warps:
             head, _, parent = bones[name]
             shape = local(name)
@@ -71,7 +78,7 @@ def reshape(armature, meshes, spec):
         names, w = rig.read_weights(mesh)
         skinned = [j for j, name in enumerate(names) if name in bones]
         co = _vertices(mesh)
-        shaped.append(sum(w[:, j, None] * warp(names[j])(co) for j in skinned) / w[:, skinned].sum(1, keepdims=True))
+        shaped.append(keep_apart(co, sum(w[:, j, None] * warp(names[j])(co) for j in skinned) / w[:, skinned].sum(1, keepdims=True), spec["gap"]))
     ground = np.array([0.0, 0.0, min(co[:, 2].min() for co in shaped)])
     for mesh, co in zip(meshes, shaped):
         _set_vertices(mesh, co - ground)

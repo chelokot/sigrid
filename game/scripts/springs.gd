@@ -5,9 +5,14 @@ const GRAVITY := Vector3(0.0, -9.81, 0.0)
 const STRAND_RADIUS := 0.024
 const STEP := 1.0 / 240.0
 const MAX_ACCELERATION := 60.0
+const NORMAL_STIFFNESS := 10.0
+const NORMAL_DAMPING := sqrt(NORMAL_STIFFNESS) - 1.0
+const GLUTE_VERTICAL_INERTIA := 0.3
+const TELEPORT_DISTANCE := 0.75
 const COUPLING := [["breast_l", "breast_r", 0.18], ["glute_l", "glute_r", 0.15], ["belly", "breast_l", 0.06], ["belly", "breast_r", 0.06],
 	["thigh_front_l", "thigh_back_l", 0.2], ["thigh_front_l", "thigh_inner_l", 0.15], ["hip_l", "glute_l", 0.12], ["belly", "hip_l", 0.1],
-	["thigh_front_r", "thigh_back_r", 0.2], ["thigh_front_r", "thigh_inner_r", 0.15], ["hip_r", "glute_r", 0.12], ["belly", "hip_r", 0.1]]
+	["thigh_front_r", "thigh_back_r", 0.2], ["thigh_front_r", "thigh_inner_r", 0.15], ["hip_r", "glute_r", 0.12], ["belly", "hip_r", 0.1],
+	["thigh_outer_l", "thigh_front_l", 0.15], ["thigh_outer_l", "thigh_back_l", 0.15], ["thigh_outer_r", "thigh_front_r", 0.15], ["thigh_outer_r", "thigh_back_r", 0.15]]
 
 var springs: Array[Spring] = []
 var roots: Array[Spring] = []
@@ -42,6 +47,8 @@ class Spring:
 	var tail: Vector3
 	var head := Vector3.ZERO
 	var goal := Vector3.ZERO
+	var normal := Vector3.ZERO
+	var inertia := Vector3.ONE
 	var rest_basis := Basis.IDENTITY
 	var world_rotation := Quaternion.IDENTITY
 	var bind_inverse := Quaternion.IDENTITY
@@ -70,11 +77,14 @@ class Spring:
 		var world := owner.world(bone)
 		head = world.origin
 		goal = world * tail
+		normal = (goal - head).normalized()
 		rest_basis = world.basis
 		world_rotation = world.basis.get_rotation_quaternion()
 
 	func track(dt: float) -> void:
-		if dt > 0.0:
+		if goal.distance_to(previous_goal) > TELEPORT_DISTANCE:
+			reset()
+		elif dt > 0.0:
 			var moving := (goal - previous_goal) / dt
 			var raw := ((moving - goal_velocity) / dt).limit_length(MAX_ACCELERATION)
 			goal_acceleration = goal_acceleration.lerp(raw, 1.0 - exp(-dt / 0.03))
@@ -96,7 +106,10 @@ class Spring:
 		zeta = params["damping"] / Lab.bounce
 		var k := omega * omega
 		var drift: Vector3 = world_rotation * (bind_inverse * GRAVITY)
-		acceleration = -k * offset - 2.0 * zeta * omega * velocity - params["inertia"] * goal_acceleration + GRAVITY * params["gravity"] * Lab.gravity - drift * params["gravity"]
+		var along := normal * offset.dot(normal)
+		var closing := normal * velocity.dot(normal)
+		acceleration = (-k * (offset + along * (NORMAL_STIFFNESS - 1.0)) - 2.0 * zeta * omega * (velocity + closing * NORMAL_DAMPING)
+			- inertia * goal_acceleration + GRAVITY * params["gravity"] * Lab.gravity - drift * params["gravity"])
 		var excess := offset.length() - reach() * maxf(Lab.strength, 1.0)
 		if excess > 0.0:
 			acceleration += offset * (-40.0 * k * excess / offset.length()) - velocity * 4.0 * omega
@@ -195,6 +208,7 @@ func setup(jiggle: Dictionary, colliders: Array) -> void:
 			if bone_name.begins_with(region):
 				spring.region = region
 				break
+		spring.inertia = Vector3(1.0, GLUTE_VERTICAL_INERTIA if spring.region == "glute" else 1.0, 1.0) * spring.params["inertia"]
 		spring.stages = 2 if ["breast", "glute", "belly"].has(spring.region) and not bone_name.contains("tip") else 1
 		spring.leaf = skeleton.get_bone_children(spring.bone).is_empty()
 		spring.rest = skeleton.get_bone_rest(spring.bone)

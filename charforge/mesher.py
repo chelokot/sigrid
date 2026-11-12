@@ -54,6 +54,12 @@ def _set_vertices(obj, co):
     obj.data.update()
 
 
+def keep_apart(before, after, gap):
+    side = np.sign(before[:, 0]) * (np.abs(before[:, 0]) > 1e-4)
+    after[:, 0] = np.where(side == 0, after[:, 0], side * np.maximum(side * after[:, 0], np.minimum(np.abs(before[:, 0]), gap)))
+    return after
+
+
 def select(objects):
     for other in bpy.context.selected_objects:
         other.select_set(False)

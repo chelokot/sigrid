@@ -10,8 +10,9 @@ from mathutils import Vector
 from charforge import render
 
 GARMENTS = ("Top", "Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers", "Helmet", "Axe")
-SHOTS = {"hero": ("pelvis", (0.0, 0.0, 0.0), (1.5, -2.9, 0.4), 1.02), "back": ("pelvis", (0.0, 0.0, 0.0), (-1.6, 2.9, 0.4), 1.02),
-         "side": ("pelvis", (0.0, 0.0, -0.03), (3.2, -0.25, 0.15), 1.02), "face": ("head", (0.0, -0.04, 0.05), (0.32, -0.92, 0.06), 0.17)}
+UNDERWEAR = ("Breastband", "Panties")
+SHOTS = {"hero": ("pelvis", (0.0, 0.0, -0.04), (2.4, -5.2, 0.3), 1.08), "back": ("pelvis", (0.0, 0.0, -0.04), (-2.6, 5.2, 0.3), 1.08),
+         "side": ("pelvis", (0.0, 0.0, -0.04), (5.8, -0.4, 0.15), 1.08), "face": ("head", (0.0, -0.04, 0.07), (0.5, -1.6, 0.06), 0.2)}
 POSES = [("Walk", 8), ("Run", 6), ("Jump", 20), ("Squat", 38), ("Squat", 72), ("Split", 80), ("Kick", 22), ("Idle", 0)]
 
 
@@ -40,13 +41,13 @@ def stage():
     scene.view_settings.view_transform = "AgX"
     world = bpy.data.worlds.new("World")
     world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs[0].default_value = (0.2, 0.22, 0.27, 1)
-    world.node_tree.nodes["Background"].inputs[1].default_value = 0.8
+    world.node_tree.nodes["Background"].inputs[0].default_value = (0.34, 0.36, 0.4, 1)
+    world.node_tree.nodes["Background"].inputs[1].default_value = 1.0
     scene.world = world
-    light("Key", (-2.0, -2.8, 3.0), (0, 0, 1.1), 420, 2.2)
-    light("Fill", (2.6, -2.0, 1.4), (0, 0, 1.0), 110, 3.0)
-    light("Rim", (0.8, 2.8, 2.6), (0, 0, 1.3), 320, 1.6)
-    render.add_floor((0.16, 0.17, 0.2))
+    light("Key", (-2.4, -2.8, 3.4), (0, 0, 1.1), 520, 2.4)
+    light("Fill", (2.8, -2.2, 1.4), (0, 0, 1.0), 90, 3.5)
+    light("Rim", (0.8, 2.8, 2.6), (0, 0, 1.3), 260, 1.6)
+    render.add_backdrop((0.34, 0.36, 0.4))
     return render.free_camera()
 
 
@@ -59,6 +60,8 @@ def dress(on):
     for obj in bpy.data.objects:
         if obj.name.startswith(GARMENTS):
             obj.hide_render = not on or obj.name.startswith("Helmet")
+        if obj.name.startswith(UNDERWEAR):
+            obj.hide_render = on
 
 
 def main():

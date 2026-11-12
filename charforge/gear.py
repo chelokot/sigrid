@@ -40,7 +40,7 @@ def top(field, frames, spec):
     theta = 2 * np.pi * np.arange(spec["segments"]) / spec["segments"]
     base = height(frames, spec["bottom"])
     bottom = base - spec["sag"] * np.clip(-np.cos(theta), 0, None) ** 2
-    upper = height(frames, spec["top"]) - spec["dip"] * np.clip(np.cos(theta), 0, None) ** 6
+    upper = height(frames, spec["top"]) - spec["dip"] * np.clip(np.cos(theta), 0, None) ** 6 - spec["underarm"] * np.sin(theta) ** 4
     grid = np.stack([wrap(field, theta, bottom + (upper - bottom) * f, spec["lift"] + spec["puff"] * np.sin(np.pi * f),
                           _axis_y(field, base + (upper.max() - base) * f), spec["tension"] * f, torso=True) for f in np.linspace(0, 1, spec["rows"])])
     return grid_part("top", "top", grid, ["spine_02"])
@@ -78,13 +78,16 @@ def skirt(field, frames, spec):
 
 
 def mantle(field, frames, spec):
-    n = spec["segments"]
-    theta = 2 * np.pi * np.arange(n) / n
     collar, hem = height(frames, spec["collar"]), height(frames, spec["hem"])
-    grid = np.stack([wrap(field, theta, collar + (hem - collar) * f, spec["lift"] + spec["drape"] * f, _axis_y(field, collar + (hem - collar) * f))
-                     for f in np.linspace(0, 1, spec["rows"])])
-    grid[-1, :, 2] -= np.where(np.arange(n) % 2 == 0, spec["jag"], -spec["jag"] * 0.3)
-    return grid_part("mantle", "fur", grid, ["spine_03"])
+    tufts = []
+    for row, (start, end, radius) in enumerate(spec["rows"]):
+        for theta in 2 * np.pi * (np.arange(spec["tufts"]) + 0.5 * (row % 2)) / spec["tufts"]:
+            fractions = np.linspace(start, end, len(spec["profile"]))
+            zs = collar + (hem - collar) * fractions
+            points = np.concatenate([wrap(field, theta, z, spec["lift"] + spec["drape"] * f, _axis_y(field, z)) [None] for z, f in zip(zs, fractions)])
+            outward = np.array([np.sin(theta), -np.cos(theta), 0.0])
+            tufts.append(curve_loft("mantle_tuft", "fur", points, radius * np.array(spec["profile"]), 6, ["spine_03"], up=outward, squash=spec["squash"]))
+    return tufts
 
 
 def _rings(field, head, tail, ts, n, lift):
@@ -166,9 +169,8 @@ def briefs(field, frames, skin, spec, material):
         facing = np.cos(np.arctan2(x, ahead))
         front = np.clip(ahead / spec["blend"] + 0.5, 0, 1)
         waist = spec["waist"] - spec["dip"][0] * np.clip(facing, 0, None) ** 2 - spec["dip"][1] * np.clip(-facing, 0, None) ** 2
-        reach = (x - spec["gusset"]) / (spec["side"] - spec["gusset"])
-        shape = [crotch + (spec["waist"] - spec["band"] - crotch) * np.clip(reach, 0, 1) ** curve + np.minimum(reach, 0)
-                 for crotch, curve in zip(spec["crotch"], spec["curve"])]
+        shape = [crotch + (waist - spec["band"] - crotch) * np.clip(reach, 0, 1) ** curve + np.minimum(reach, 0)
+                 for crotch, curve, reach in zip(spec["crotch"], spec["curve"], ((x - gusset) / (spec["side"] - gusset) for gusset in spec["gusset"]))]
         legline = front * shape[0] + (1 - front) * shape[1]
         return np.minimum(np.minimum(waist - z, z - legline), z - spec["floor"])
 
@@ -203,7 +205,7 @@ def underwear(field, frames, skin, spec):
 def outfit(field, frames, head, skin, spec):
     return {**underwear(field, frames, skin, spec["underwear"]), "Top": [top(field, frames, spec["top"])],
             "Bottom": briefs(field, frames, skin, spec["bottom"], "top"), "Belt": belt(field, frames, spec["belt"]),
-            "Skirt": skirt(field, frames, spec["skirt"]), "Mantle": [mantle(field, frames, spec["mantle"])],
+            "Skirt": skirt(field, frames, spec["skirt"]), "Mantle": mantle(field, frames, spec["mantle"]),
             "Boots": boots(field, frames, spec["boots"], "l") + boots(field, frames, spec["boots"], "r"),
             "Bracers": [bracer(field, frames, spec["bracers"], s) for s in ("l", "r")],
             "Helmet": helmet(head, spec["helmet"]), "Axe": axe(field, frames, spec["axe"])}
@@ -223,8 +225,6 @@ def paint(material, pos, nrm, flow, look):
         edge = np.minimum(vv, 1 - vv)
         if name in ("top", "skirt", "belt", "boot", "bracer", "bra", "panties", "bra_strap"):
             color = c[name.replace("_strap", "")] * (0.93 + 0.07 * _noise(p, 40))[:, None]
-            stitch = (np.abs(((uu * 40) % 1.0) - 0.5) < 0.08) & (edge > 0.1) & (edge < 0.14)
-            color *= (1 - 0.3 * stitch)[:, None]
             if name in ("top", "skirt", "bracer", "bra", "panties"):
                 trim = np.clip(1 - edge / 0.09, 0, 1)[:, None]
                 color = color * (1 - trim) + c["trim"] * trim
@@ -234,7 +234,7 @@ def paint(material, pos, nrm, flow, look):
             out[sel] = color
         elif name == "fur":
             noise = 0.55 * _noise(p, 220) + 0.45 * _noise(p, 70)
-            out[sel] = c["fur_shade"] + (c["fur"] - c["fur_shade"]) * np.clip(0.3 + noise, 0, 1)[:, None]
+            out[sel] = c["fur_shade"] + (c["fur"] - c["fur_shade"]) * np.clip(0.15 + 0.5 * noise + 0.6 * vv, 0, 1)[:, None]
         elif name == "wood":
             out[sel] = c["wood"] * (0.88 + 0.12 * np.sin(vv * 90 + np.sin(uu * 30) * 2))[:, None]
         else:

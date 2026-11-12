@@ -90,7 +90,7 @@ func _swing(character: Character, bone_name: String, seconds: float, action: Cal
 func _check_springs(character: Character) -> void:
 	var breast: float = await _swing(character, "breast_l", 0.3, func() -> void: character.springs.kick(Vector3(0.0, -1.6, 0.0)))
 	_expect(breast > 0.02, "springs swing after a hop", "%.3f rad" % breast)
-	var braid: float = await _swing(character, "braid_temple_l_02", 0.5, func() -> void: character.springs.kick(Vector3(1.5, 0.0, 0.0), "braid"))
+	var braid: float = await _swing(character, "braid_03", 0.5, func() -> void: character.springs.kick(Vector3(1.5, 0.0, 0.0), "braid"))
 	_expect(braid > 0.02, "braid chain swings", "%.3f rad" % braid)
 
 

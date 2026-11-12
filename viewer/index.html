@@ -412,11 +412,16 @@ const collision = { head: new THREE.Vector3(), axis: new THREE.Vector3(), offset
 let colliders = [];
 const COUPLING = [["breast_l", "breast_r", 0.18], ["glute_l", "glute_r", 0.15], ["belly", "breast_l", 0.06], ["belly", "breast_r", 0.06],
                   ...["l", "r"].flatMap((s) => [[`thigh_front_${s}`, `thigh_back_${s}`, 0.2], [`thigh_front_${s}`, `thigh_inner_${s}`, 0.15],
-                                               [`hip_${s}`, `glute_${s}`, 0.12], ["belly", `hip_${s}`, 0.1]])];
+                                               [`hip_${s}`, `glute_${s}`, 0.12], ["belly", `hip_${s}`, 0.1],
+                                               [`thigh_outer_${s}`, `thigh_front_${s}`, 0.15], [`thigh_outer_${s}`, `thigh_back_${s}`, 0.15]])];
 const STEP = 1 / 240;
 const scratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), s: new THREE.Vector3(), m: new THREE.Matrix4() };
 
 const MAX_ACCELERATION = 60;
+const NORMAL_STIFFNESS = 10;
+const NORMAL_DAMPING = Math.sqrt(NORMAL_STIFFNESS) - 1;
+const GLUTE_VERTICAL_INERTIA = 0.3;
+const TELEPORT_DISTANCE = 0.75;
 
 function saturate(vector, limit) {
   const length = vector.length();
@@ -444,6 +449,8 @@ class Spring {
     this.tail = new THREE.Vector3(0, params.length, 0);
     this.head = new THREE.Vector3();
     this.goal = new THREE.Vector3();
+    this.normal = new THREE.Vector3();
+    this.inertia = new THREE.Vector3(1, this.region === "glute" ? GLUTE_VERTICAL_INERTIA : 1, 1).multiplyScalar(params.inertia);
     this.worldQuaternion = new THREE.Quaternion();
     this.bindInverse = new THREE.Quaternion();
     this.offset = new THREE.Vector3();
@@ -482,11 +489,14 @@ class Spring {
     bone.updateMatrixWorld(true);
     this.head.setFromMatrixPosition(bone.matrixWorld);
     this.goal.copy(this.tail).applyMatrix4(bone.matrixWorld);
+    this.normal.copy(this.goal).sub(this.head).normalize();
     bone.matrixWorld.decompose(scratch.a, this.worldQuaternion, scratch.s);
   }
 
   track(dt) {
-    if (dt > 0) {
+    if (this.goal.distanceTo(this.previousGoal) > TELEPORT_DISTANCE) {
+      this.reset();
+    } else if (dt > 0) {
       const velocity = scratch.a.copy(this.goal).sub(this.previousGoal).divideScalar(dt);
       const raw = scratch.b.copy(velocity).sub(this.goalVelocity).divideScalar(dt).clampLength(0, MAX_ACCELERATION);
       this.goalAcceleration.lerp(raw, 1 - Math.exp(-dt / 0.03));
@@ -507,8 +517,10 @@ class Spring {
     this.zeta = p.damping / settings.bounce;
     const k = this.omega * this.omega;
     const drift = scratch.b.copy(GRAVITY).applyQuaternion(this.bindInverse).applyQuaternion(this.worldQuaternion);
-    this.acceleration.copy(this.offset).multiplyScalar(-k).addScaledVector(this.velocity, -2 * this.zeta * this.omega)
-      .addScaledVector(this.goalAcceleration, -p.inertia).addScaledVector(GRAVITY, p.gravity * settings.gravity).addScaledVector(drift, -p.gravity);
+    const damping = 2 * this.zeta * this.omega;
+    this.acceleration.copy(this.offset).multiplyScalar(-k).addScaledVector(this.normal, -k * (NORMAL_STIFFNESS - 1) * this.offset.dot(this.normal))
+      .addScaledVector(this.velocity, -damping).addScaledVector(this.normal, -damping * NORMAL_DAMPING * this.velocity.dot(this.normal))
+      .sub(scratch.a.copy(this.goalAcceleration).multiply(this.inertia)).addScaledVector(GRAVITY, p.gravity * settings.gravity).addScaledVector(drift, -p.gravity);
     const excess = this.offset.length() - this.reach * Math.max(settings.strength, 1);
     if (excess > 0) this.acceleration.addScaledVector(this.offset, -40 * k * excess / this.offset.length()).addScaledVector(this.velocity, -4 * this.omega);
     for (const [other, strength] of this.coupled) this.acceleration.addScaledVector(scratch.a.copy(other.offset).sub(this.offset), strength * k);

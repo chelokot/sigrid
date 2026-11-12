@@ -71,18 +71,3 @@ def inflate(body_obj, frames, names, w, specs):
             t = (co - frame.head) @ axis / (axis @ axis)
             push += amount * np.exp(-((t - centre) / width) ** 2) * w[:, names.index(side)]
     _set_vertices(body_obj, co + vertex_normals(body_obj) * push[:, None])
-
-
-def define(body_obj, mask, amount, iterations):
-    co = _vertices(body_obj)
-    edges = np.empty(len(body_obj.data.edges) * 2, int)
-    body_obj.data.edges.foreach_get("vertices", edges)
-    edges = edges.reshape(-1, 2)
-    degree = np.bincount(edges.ravel(), minlength=len(co))[:, None]
-    smooth = co.copy()
-    for _ in range(iterations):
-        total = np.zeros_like(smooth)
-        np.add.at(total, edges[:, 0], smooth[edges[:, 1]])
-        np.add.at(total, edges[:, 1], smooth[edges[:, 0]])
-        smooth = 0.5 * smooth + 0.5 * total / degree
-    _set_vertices(body_obj, co + (co - smooth) * (amount * mask)[:, None])
