@@ -138,7 +138,7 @@ def main():
     body, armature, frames, balls = base(char)
     field = GridField(body)
 
-    head = hair.Head(field, [c for _, c, _ in balls], char.HAIR)
+    head = hair.Head(field, [c for _, c, _ in balls], char.HAIR, asset(char, char.HAIR["volume"]))
     hair_parts, chains = hair.hairstyle(head)
     centres = [c for _, c, _ in balls]
     hair_parts += hair.lashes(skin.upper_lids(body, centres), centres, char.HAIR["lashes"])
@@ -193,7 +193,7 @@ def main():
     texture.pack([g for g, _ in garments], margin=0.003)
     skin_img = skin.bake(body, frames, [(c, r) for _, c, r in balls], char.SKIN, asset(char, char.SKIN["face"]), 2048, out + "_skin.png")
     eye_img = eyes.bake(balls, char.EYES, 512, out + "_eyes.png")
-    hair_img = bake_flow("Hair", [(hair_obj, hair_materials)], lambda m, p, n, f: hair.paint(m, f, char.HAIR_LOOK), 1024, out + "_hair.png")
+    hair_img = bake_flow("Hair", [(hair_obj, hair_materials)], lambda m, p, n, f: hair.paint(m, p, n, f, char.HAIR_LOOK, asset(char, char.HAIR_LOOK["paint"]), head.eye), 1024, out + "_hair.png")
     outfit_img = bake_flow("Outfit", garments, lambda m, p, n, f: gear.paint(m, p, n, f, char.OUTFIT_LOOK), 2048, out + "_outfit.png")
     for img, name in ((skin_img, "skin"), (hair_img, "hair"), (outfit_img, "outfit")):
         texture.grade(img, char.GRADE[name])

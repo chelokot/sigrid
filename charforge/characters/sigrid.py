@@ -32,7 +32,7 @@ TARGETS = {
     "mouth/mouth-lowerlip-volume-decr": 0.1, "mouth/mouth-angles-up": 0.3, "nose/nose-scale-horiz-decr": 0.4,
     "nose/nose-scale-vert-incr": 0.15, "nose/nose-point-down": 0.3, "nose/nose-point-width-decr": 0.4, "chin/chin-width-decr": 0.95, "chin/chin-bones-decr": 0.6, "chin/chin-prominent-incr": 0.6,
     "chin/chin-jaw-drop-incr": 0.1, "head/head-oval": 0.6, "head/head-invertedtriangular": 0.9,
-    "head/head-fat-decr": 0.4, "cheek/l-cheek-bones-incr": 0.7, "neck/neck-double-decr": 1.0, "ears/l-ear-wing-decr": 0.6,
+    "head/head-fat-decr": 0.4, "head/head-trans-backward": 1.1, "head/head-trans-up": 0.27, "cheek/l-cheek-bones-incr": 0.7, "neck/neck-double-decr": 1.0, "ears/l-ear-wing-decr": 0.6,
 }
 
 LOWPOLY = {"ratio": 0.22, "facets": 0.55, "smooth": {"breast": 0.85, "head": 0.4, "glute": 0.6, "thigh_back": 0.3},
@@ -68,7 +68,7 @@ MUSCLES = [
 ]
 
 SKIN = {
-    "colors": {"skin": "#ac531d", "shadow": "#843213", "flush": "#b55326", "blush": "#c85332",
+    "colors": {"skin": "#a6501f", "shadow": "#843213", "flush": "#b55326", "blush": "#c85332",
                "areola": "#8e4418", "nipple": "#7c3612", "crotch": "#b55c34", "genitals": "#aa4c2d", "cleft": "#772b19",
                "nails": "#ce7d4c", "lips": "#984010", "lip_line": "#7a2a12", "eyeshadow": "#84351a", "contour": "#8f3719", "lash": "#190602",
                "brow": "#6a2800"},
@@ -101,18 +101,20 @@ EYES = {
 HAIR = {
     "lashes": {"length": (0.002, 0.0045)},
     "centre": (0.0, 0.085, 0.02),
-    "lift": 0.007,
-    "hairline": [(0, 0.062), (15, 0.058), (28, 0.048), (40, 0.034), (52, 0.02), (62, 0.008), (70, -0.03), (78, 0.012), (88, 0.02), (105, 0.012), (122, -0.005), (145, -0.065), (180, -0.085)],
-    "gather": (158.0, -0.075),
+    "lift": 0.003,
+    "cap": 0.0027,
+    "volume": "sigrid_hair.npz",
+    "hairline": [(0, 0.068), (12, 0.073), (24, 0.073), (30, 0.067), (36, 0.06), (42, 0.031), (51, 0.022), (56, 0.008), (61, -0.024), (66, -0.04), (72, -0.018), (78, -0.003), (90, 0.006), (97, 0.002), (102, -0.034), (110, -0.065), (180, -0.075)],
+    "gather": (142.0, -0.1),
     "seed": 3,
     "facets": 1.0,
-    "sweep": {"part": -12.0, "tilt": 25.0, "clear": 27.0, "span": (18.0, 238.0), "wrap": 110.0, "root": 0.3, "merge": 0.3, "bands": 8, "riser": 0.2, "rows": 9,
-              "thickness": 0.045, "sides": 0.45, "groove": 0.005, "jitter": 0.15, "ramp": 0.45, "taper": 0.93},
+    "sweep": {"part": -12.0, "temple": 40.0, "margin": 0.004, "edge": 0.04, "span": (18.0, 238.0), "wrap": 110.0, "root": 0.1, "merge": 0.3, "bands": 8, "riser": 0.2, "rows": 14,
+              "groove": 0.0015, "jitter": 0.05, "ramp": 0.15, "taper": 0.8},
     "locks": [{"side": -1, "radius": 0.02, "hang": 3, "bones": 3, "path": [(0.035, 0.0, 0.066), (0.066, -0.012, 0.064), (0.088, -0.012, 0.036), (0.09, -0.006, 0.0)]},
               {"side": -1, "radius": 0.016, "hang": 3, "bones": 3, "path": [(0.02, 0.0, 0.064), (0.05, -0.016, 0.058), (0.07, -0.02, 0.04), (0.076, -0.016, 0.02)]}],
-    "braid": {"bones": 6, "side": 1, "radius": (0.035, 0.014), "lobes": 18, "clearance": 0.005, "settle": 0.08, "samples": 40,
-              "anchors": [(0.11, 0.05, -0.19), (0.125, 0.02, -0.24)],
-              "drape": [(0.154, -0.2341), (0.159, -0.3141), (0.154, -0.3941)]},
+    "braid": {"bones": 6, "side": 1, "radius": (0.034, 0.02), "lobes": 14, "weave": {"offset": 0.28, "length": 1.6, "width": 1.0, "tilt": 28.0, "squash": 0.55, "sides": 7}, "clearance": 0.005, "settle": 0.08, "samples": 40,
+              "anchors": [(0.073, 0.109, -0.14), (0.121, 0.042, -0.19), (0.146, -0.01, -0.24)],
+              "drape": [(0.158, -0.29), (0.166, -0.32), (0.173, -0.35)]},
 }
 
 JIGGLE = {
@@ -148,7 +150,7 @@ JIGGLE = {
 COLLIDERS = ("spine_02", "spine_03", "neck_01", "head", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r",
              "breast_l", "breast_r", "thigh_l", "thigh_r", "calf_l", "calf_r")
 
-HAIR_LOOK = {"grain": 0.0, "root": "#6a1f03", "mid": "#862907", "tip": "#9f3a0a", "tie": "#4a2d1c", "lash": "#1c0f0b"}
+HAIR_LOOK = {"grain": 0.0, "paint": "sigrid_hairpaint.npz", "contrast": 0.8, "reach": -0.07, "root": "#651a01", "mid": "#7f2302", "tip": "#973104", "tie": "#4a2d1c", "lash": "#1c0f0b"}
 
 OUTFIT = {
     "top": {"segments": 40, "rows": 10, "bottom": ("breast_l", 1.0, -0.07), "top": ("breast_l", 1.0, 0.05), "dip": 0.0, "underarm": 0.045, "sag": 0.004, "lift": 0.0071, "puff": 0.003, "tension": 1.0},
@@ -175,7 +177,7 @@ OUTFIT_LOOK = {"bra": "#4a2f1c", "panties": "#4a2f1c", "top": "#8c6c4a", "bottom
 
 SKIN_MATERIAL = {"roughness": 0.8, "specular": 0.15, "subsurface": 0.25, "radius": (1.0, 0.4, 0.22), "scale": 0.015}
 
-HAIR_MATERIAL = {"roughness": 0.85, "specular": 0.1}
+HAIR_MATERIAL = {"roughness": 0.85, "specular": 0.03}
 
 FACE = {"keep": 0.035,
         "lids": {"reach": 0.014, "band": 0.55, "corner": 0.2, "clearance": 0.0012, "cheek": 0.02, "lift": 0.0022,

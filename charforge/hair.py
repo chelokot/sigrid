@@ -31,8 +31,9 @@ def _slerp(a, b, t):
 
 
 class Head:
-    def __init__(self, field, eyes, spec):
+    def __init__(self, field, eyes, spec, shell):
         self.field = field
+        self.shell = shell
         self.eye = (eyes[0] + eyes[1]) / 2
         self.centre = self.eye + spec["centre"]
         self.spec = spec
@@ -49,6 +50,13 @@ class Head:
 
     def direction_at(self, theta, z):
         return _direction(theta, self.elevation_at(theta, z))
+
+    def volume(self, direction):
+        grid = self.shell["volume"]
+        column = (np.degrees(_theta(direction)) + 180) / 360 * (len(grid) - 1)
+        low = min(int(column), len(grid) - 2)
+        near, far = (np.interp(np.degrees(np.arcsin(direction[2])), self.shell["elevation"], grid[i]) for i in (low, low + 1))
+        return near + (far - near) * (column - low)
 
     def hairline(self, theta):
         table = np.array(self.spec["hairline"])
@@ -105,7 +113,7 @@ def cap(head, columns=64, rows=8):
     for i, theta in enumerate(thetas):
         start = head.elevation_at(theta, head.hairline(theta))
         for k, elevation in enumerate(np.linspace(start, np.radians(84), rows)):
-            grid[k, i] = head.hit(_direction(theta, elevation), head.spec["lift"] * min(1.0, 0.5 + k / 2))
+            grid[k, i] = head.hit(_direction(theta, elevation), head.spec["cap"])
     verts = list(grid.reshape(-1, 3)) + [head.hit(np.array([0.0, 0.0, 1.0]), head.spec["lift"])]
     faces, uvs = [], []
     for k in range(rows - 1):
@@ -125,28 +133,31 @@ def _theta(direction):
     return np.arctan2(direction[0], -direction[1])
 
 
-def _flow(sign, s, phi, spec):
-    tilt, clear = np.radians(spec["tilt"]), np.radians(spec["clear"])
-    ear, up = np.array([sign * np.cos(tilt), 0.0, -np.sin(tilt)]), np.array([sign * np.sin(tilt), 0.0, np.cos(tilt)])
-    low = np.cos(clear) * ear + np.sin(clear) * (np.multiply.outer(np.cos(phi), [0.0, -1.0, 0.0]) + np.multiply.outer(np.sin(phi), up))
+def _guides(head, sign, spec, samples):
+    phi = np.radians(np.linspace(*spec["span"], samples))
     mid = np.stack([np.full_like(phi, np.tan(np.radians(spec["part"]))), -np.cos(phi), np.sin(phi)], -1)
-    path = (1 - s) * mid / np.linalg.norm(mid, axis=-1, keepdims=True) + s * low
-    return path / np.linalg.norm(path, axis=-1, keepdims=True)
+    theta = np.radians(np.linspace(spec["temple"], head.spec["gather"][0], samples))
+    low = np.array([head.direction_at(sign * t, head.hairline(t) + spec["margin"]) for t in theta])
+    return mid / np.linalg.norm(mid, axis=1, keepdims=True), low
 
 
-def _sheet(head, name, strands, spec):
+def _sheet(head, name, sign, strands, spec):
     rows = spec["rows"]
     covered = lambda d: head.hit(d)[2] >= head.hairline(_theta(d))
-    probe = np.radians(np.linspace(*spec["span"], 64))
+    mid, low = _guides(head, sign, spec, 64)
     along = np.linspace(0.0, 1.0, rows)
     merge = _smoothstep((along - spec["merge"]) / (1 - spec["merge"]))[:, None]
     swell = np.sin(np.pi / 2 * np.minimum(along / spec["ramp"], 1.0)) * (1 - _smoothstep((along - spec["taper"]) / (1 - spec["taper"])))
     grid = np.zeros((rows, len(strands), 3))
-    for i, (sign, s, end, thickness) in enumerate(strands):
-        begin = probe[next(k for k, d in enumerate(_flow(sign, s, probe, spec)) if covered(d))]
-        path = (1 - merge) * _flow(sign, s, begin + along * (probe[-1] - begin), spec) + merge * end
-        for k, direction in enumerate(path):
-            grid[k, i] = head.hit(direction / np.linalg.norm(direction), head.spec["lift"] + thickness * swell[k])
+    for i, (s, end, gain, groove) in enumerate(strands):
+        flow = (1 - s) * mid + s * low
+        flow /= np.linalg.norm(flow, axis=1, keepdims=True)
+        begin = next(k for k, d in enumerate(flow) if covered(d))
+        station = begin + along * (len(flow) - 1 - begin)
+        path = (1 - merge) * np.stack([np.interp(station, np.arange(len(flow)), flow[:, axis]) for axis in range(3)], -1) + merge * end
+        for k, direction in enumerate(path / np.linalg.norm(path, axis=1, keepdims=True)):
+            edge = np.clip((head.hit(direction)[2] - head.hairline(_theta(direction))) / spec["edge"], 0, 1)
+            grid[k, i] = head.hit(direction, head.spec["lift"] + (max(head.volume(direction) - head.spec["lift"], 0.0) * gain * edge - groove) * swell[k])
     columns = len(strands)
     faces, uvs = [], []
     for k in range(rows - 1):
@@ -175,8 +186,8 @@ def sweep(head, spec):
         for s, swell, groove in _bands(spec["bands"], spec, rng):
             around = sign * np.radians(spec["wrap"]) * s
             end = gather + spec["root"] * (np.cos(around) * knot + np.sin(around) * sideways)
-            strands.append((sign, s, end / np.linalg.norm(end), spec["thickness"] * (spec["sides"] + (1 - spec["sides"]) * (1 - s)) * swell - groove))
-        parts.append(_sheet(head, "hair_side", strands[::sign], spec))
+            strands.append((s, end / np.linalg.norm(end), swell, groove))
+        parts.append(_sheet(head, "hair_side", sign, strands[::sign], spec))
     return parts, head.hit(gather, head.spec["lift"])
 
 
@@ -187,12 +198,12 @@ def lock(head, spec):
     return [curve_loft("hair_lock", "hair", lifted, radii, 6, ["head"], up=(0.0, -1.0, 0.0), squash=0.35)], lifted[spec["hang"]:]
 
 
-def _lobe(centre, tangent, normal, length, radius, tilt, squash):
+def _lobe(centre, tangent, normal, length, radius, tilt, squash, sides):
     side = np.cross(tangent, normal)
     side /= np.linalg.norm(side)
     axis = tangent * np.cos(tilt) + side * np.sin(tilt)
     t = np.linspace(-1.0, 1.0, len(LOBE))
-    return curve_loft("hair_lobe", "hair", [centre + axis * length * x for x in t], radius * np.array(LOBE), 7, ["head"], up=normal, squash=squash)
+    return curve_loft("hair_lobe", "hair", [centre + axis * length * x for x in t], radius * np.array(LOBE), sides, ["head"], up=normal, squash=squash)
 
 
 def _along(path, s):
@@ -213,17 +224,18 @@ def _tip(point, tangent, radius):
                       [radius * 0.8, radius * 1.15, radius * 0.75, 0.0015], 6, ["head"])
 
 
-def braid(path, radius, lobes, side):
-    path = np.asarray(path, float)
+def braid(path, spec, field):
+    path, radius, weave = np.asarray(path, float), spec["radius"], spec["weave"]
     total = _along(path, 0.0)[2]
     parts = []
-    for i, s in enumerate(np.linspace(radius[0], total - radius[1] * 2, lobes)):
+    for i, s in enumerate(np.linspace(radius[0], total - radius[1] * 2, spec["lobes"])):
         centre, tangent, _ = _along(path, s)
         r = radius[0] + (radius[1] - radius[0]) * s / total
-        normal = np.cross(tangent, [side, 0, 0])
+        normal = sdf.gradient(field, centre[None])[0]
+        normal -= (normal @ tangent) * tangent
         normal /= np.linalg.norm(normal)
         sign = 1 if i % 2 == 0 else -1
-        parts.append(_lobe(centre + np.cross(tangent, normal) * r * 0.28 * sign, tangent, normal, r * 1.6, r, np.radians(28 * sign), 0.75))
+        parts.append(_lobe(centre + np.cross(tangent, normal) * r * weave["offset"] * sign, tangent, normal, r * weave["length"], r * weave["width"], np.radians(weave["tilt"] * sign), weave["squash"], weave["sides"]))
     end, tangent, _ = _along(path, total)
     return parts + _ties(end, tangent, radius[1] * 1.1, 2) + [_tip(end + tangent * 0.011, tangent, radius[1] * 1.2)]
 
@@ -331,7 +343,7 @@ def temple(head, spec, side):
     start = head.hit(_direction(np.radians(spec["theta"] * side), np.radians(spec["elevation"])), head.spec["lift"] + spec["radius"][0])
     control = [start] + [start + np.array(p) * [side, 1, 1] for p in spec["path"]]
     path = sdf.push_out(head.field, catmull_rom(control, 16), spec["radius"][0] + 0.002)
-    return braid(path, spec["radius"], spec["lobes"], side), path
+    return braid(path, spec, head.field), path
 
 
 def braid_path(head, body_field, root, spec, side):
@@ -377,7 +389,7 @@ def hairstyle(head):
             parts += _strand(chains, "braid_temple" + side_name[side], temple(head, spec["temple"], side), spec["temple"]["bones"])
     tail_spec = spec["braid"]
     path = braid_path(head, head.field, root, tail_spec, tail_spec["side"])
-    plait = braid(path, tail_spec["radius"], tail_spec["lobes"], tail_spec["side"]) if "lobes" in tail_spec else tail(path, tail_spec["radius"], tail_spec["segments"], tail_spec["tip"])
+    plait = braid(path, tail_spec, head.field) if "lobes" in tail_spec else tail(path, tail_spec["radius"], tail_spec["segments"], tail_spec["tip"])
     parts += _strand(chains, "braid", (plait, path), tail_spec["bones"])
     return parts, chains
 
@@ -402,7 +414,7 @@ def lashes(lids, centres, spec):
     return parts
 
 
-def paint(material, flow, look):
+def paint(material, position, normal, flow, look, layer, eye):
     u, v = flow[:, 0], flow[:, 1]
     root, mid, tip, tie, lash = (texture.srgb(look[k]) for k in ("root", "mid", "tip", "tie", "lash"))
     along = np.clip(v, 0, 1)[:, None]
@@ -411,5 +423,14 @@ def paint(material, flow, look):
     shine = np.where(material == "hair", 0.16 * np.exp(-(ridge / 0.07) ** 2), 0.0)
     fibre = 0.07 * np.sin(u * 2 * np.pi * 5 + v * 3) + 0.03 * np.sin(u * 2 * np.pi * 29 + v * 4) + 0.02 * np.sin(u * 2 * np.pi * 53 - v * 7) - 0.05
     color = color * (1 + look["grain"] * (fibre + shine))[:, None]
+    total, weight = np.zeros((len(position), 3)), np.zeros(len(position))
+    for ratio, mask, camera in zip(layer["ratio"], layer["mask"], layer["camera"]):
+        pixel = np.rint(position @ camera[:6].reshape(2, 3).T + camera[6:8]).astype(int)
+        x, y = np.clip(pixel[:, 0], 0, mask.shape[1] - 1), np.clip(pixel[:, 1], 0, mask.shape[0] - 1)
+        seen = np.clip(-(normal @ camera[8:]), 0, 1) ** 2 * mask[y, x]
+        total += seen[:, None] * ratio[y, x]
+        weight += seen
+    cover = np.clip(weight / 0.3, 0, 1) * np.clip((position[:, 2] - eye[2] - look["reach"]) / 0.03, 0, 1)
+    color = color * (1 + cover[:, None] * (np.clip(total / np.maximum(weight, 1e-6)[:, None], 0.3, 2.0) ** look["contrast"] - 1))
     color = np.where((material == "lash")[:, None], lash, color)
     return np.where((material == "tie")[:, None], tie, color)
