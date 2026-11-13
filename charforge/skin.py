@@ -171,6 +171,10 @@ def paint(body, frames, eyes, look, face, size):
     line = texture._coverage(_stroke(pos[mouth], seam, np.full(len(seam), 0.0009)), 0.0006)
     color[mouth] = _over(color[mouth], c["lip_line"], line * 0.85)
     color = _over(color, c["eyeshadow"], np.clip(masks["eyelids"], 0, 1) * 0.45)
+    layer = face[pix[:, 1] * len(face) // size, pix[:, 0] * len(face) // size].astype(float)
+    solid = layer[:, 3] > 0.5
+    tone = np.median(color[solid], 0) * (layer[:, :3] / np.median(layer[solid, :3], 0)) ** look["contrast"]
+    color = color * (1 - layer[:, 3:]) + tone * layer[:, 3:]
     centres = [e[0] for e in eyes]
     for centre, margin, lid in zip(centres, lid_margins(body, centres), upper_lids(body, centres)):
         side = np.sign(centre[0])
@@ -185,10 +189,7 @@ def paint(body, frames, eyes, look, face, size):
         front = near & (nrm[:, 1] < -0.2)
         cover = texture._coverage(_stroke(pos[front][:, [0, 2]], brow[:, [0, 2]], look["brow"]["width"]), 0.0015)
         color[front] = _over(color[front], c["brow"], 0.92 * cover)
-    layer = face[pix[:, 1] * len(face) // size, pix[:, 0] * len(face) // size].astype(float)
-    solid = layer[:, 3] > 0.5
-    tone = np.median(color[solid], 0) * (layer[:, :3] / np.median(layer[solid, :3], 0)) ** look["contrast"]
-    return pix, np.clip(color * (1 - layer[:, 3:]) + tone * layer[:, 3:], 0, 1)
+    return pix, np.clip(color, 0, 1)
 
 
 def bake(body, frames, eyes, look, face, size, path):

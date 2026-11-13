@@ -3,7 +3,7 @@ import json
 import bpy
 import numpy as np
 
-from .mesher import _vertices, vertex_normals
+from .mesher import _vertices, _set_vertices, vertex_normals
 from .skin import _mask, lid_margins
 
 def _vertex_uv(obj):
@@ -93,7 +93,7 @@ def _opening(co, centre, margin):
     return offset, azimuth, elevation, top, bottom, m_azimuth
 
 
-def _lids(co, centre, radius, margin, spec):
+def _lids(co, centre, radius, margin, spec, drop, lift):
     offset, azimuth, elevation, top, bottom, m_azimuth = _opening(co, centre, margin)
     rho = np.hypot(offset[:, 1], offset[:, 2])
     span = _smoothstep(1 - (np.abs(azimuth - (m_azimuth.min() + m_azimuth.max()) / 2) - np.ptp(m_azimuth) / 2 - spec["corner"]) / 0.3)
@@ -113,7 +113,7 @@ def _lids(co, centre, radius, margin, spec):
         return centre + out
 
     cheek = _smoothstep(1 - np.linalg.norm((offset - [0.0, 0.0, -radius * 2.2]) * [0.8, 1.0, 1.0], axis=1) / spec["cheek"]) * (offset[:, 1] < 0.004)
-    return moved(*spec["squint"]) + np.outer(cheek, [0.0, 0.0, spec["lift"]])
+    return moved(*drop) + np.outer(cheek, [0.0, 0.0, lift])
 
 
 def lash_anchors(hair_obj, materials, body, centres):
@@ -134,12 +134,20 @@ def lash_shapes(hair_obj, anchors, body, targets):
     return shapes
 
 
+def rest_lids(body, centres, radius, spec):
+    co = _vertices(body)
+    for centre, margin in zip(centres, lid_margins(body, centres)):
+        near = np.linalg.norm(co - centre, axis=1) < radius + spec["reach"]
+        co[near] = _lids(co, centre, radius, margin, spec, spec["rest"], 0.0)[near]
+    _set_vertices(body, co)
+
+
 def shapes(body, centres, radius, spec):
     co = _vertices(body)
     marks = landmarks(body, centres)
     squint = co.copy()
     for centre, margin in zip(centres, lid_margins(body, centres)):
-        narrowed = _lids(co, centre, radius, margin, spec["lids"])
+        narrowed = _lids(co, centre, radius, margin, spec["lids"], spec["lids"]["squint"], spec["lids"]["lift"])
         moved = np.linalg.norm(co - centre, axis=1) < radius + spec["lids"]["reach"] + spec["lids"]["cheek"]
         squint[moved] = narrowed[moved]
     lips = _smoothstep((marks["lips"] - 0.15) / 0.6)

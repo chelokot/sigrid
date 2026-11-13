@@ -59,7 +59,10 @@ def texels(obj, size, attributes=None, loop_attributes=None):
     else:
         pix, tri, bary = _raster(uv, loops, size)
         os.makedirs(CACHE, exist_ok=True)
-        np.savez(cache, pix=pix, tri=tri, bary=bary)
+        partial = f"{cache}.{os.getpid()}"
+        with open(partial, "wb") as handle:
+            np.savez(handle, pix=pix, tri=tri, bary=bary)
+        os.replace(partial, cache)
     co = np.empty(len(mesh.vertices) * 3)
     mesh.vertices.foreach_get("co", co)
     co = co.reshape(-1, 3)

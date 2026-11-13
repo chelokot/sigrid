@@ -158,6 +158,7 @@ def main():
     jiggle.colliders(armature, _vertices(body), names, w, char.COLLIDERS)
     lowpoly(body, char, centres)
     eye_radius = float(np.mean([r for _, _, r in balls]))
+    face.rest_lids(body, centres, eye_radius, char.FACE["lids"])
     lids, lid_angles = face.lid_weights(body, centres, eye_radius, char.FACE["lids"])
     names, w = rig.read_weights(body)
     body_names, body_w = rig.split_weights(names, w, "head", lids)
