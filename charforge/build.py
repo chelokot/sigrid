@@ -168,6 +168,7 @@ def main():
 
     hair_obj, hair_materials = part_object("Hair", hair_parts, armature)
     soften(hair_obj, np.full(len(hair_obj.data.vertices), char.HAIR["facets"]))
+    texture.unwrap(hair_obj)
     lash, roots = face.lash_anchors(hair_obj, hair_materials, body, centres)
     face.add_shapes(hair_obj, face.lash_shapes(hair_obj, (lash, roots), body, expressions))
     names, w = ["head"], np.ones((len(owners), 1))

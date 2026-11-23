@@ -191,6 +191,13 @@ def sweep(head, spec):
     return parts, head.hit(gather, head.spec["lift"])
 
 
+def shell(head):
+    verts = head.shell["verts"] + head.eye
+    top, bottom = verts[:, 2].max(), verts[:, 2].min()
+    flow = np.stack([np.arctan2(verts[:, 0] - head.eye[0], head.eye[1] - verts[:, 1]) / (2 * np.pi) + 0.5, (top - verts[:, 2]) / (top - bottom)], 1)
+    return Part("hair_shell", "hair", verts, head.shell["faces"], flow[head.shell["faces"]], ["head"])
+
+
 def lock(head, spec):
     control = [head.eye + np.array(p) * [spec["side"], 1, 1] for p in spec["path"]]
     lifted = sdf.push_out(head.field, catmull_rom(control, 10), head.spec["lift"] + 0.003)
@@ -375,8 +382,8 @@ def _strand(chains, key, strand, bones):
 
 def hairstyle(head):
     spec = head.spec
-    parts, root = sweep(head, spec["sweep"]) if "sweep" in spec else clumps(head)
-    parts.append(cap(head))
+    parts = [shell(head)]
+    root = head.hit(head.direction_at(np.radians(spec["gather"][0]), head.eye[2] + spec["gather"][1]), spec["lift"])
     if "bun" in spec:
         bun_direction = _direction(np.radians(spec["bun"]["theta"]), np.radians(spec["bun"]["elevation"]))
         parts += scales(head, spec["scales"], bun_direction) + bun(head, spec["bun"])
