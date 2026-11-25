@@ -1,2 +1,7 @@
 cache/
 __pycache__/
+assets/downloads/
+output/sigrid/*.blend
+output/sigrid/*.fbx
+output/sigrid/*.glb
+game/baked/
