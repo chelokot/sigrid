@@ -2,6 +2,7 @@ import numpy as np
 
 from . import cutout, sdf, texture
 from .hair import catmull_rom
+from .wardrobe import belt, mantle, skirt
 from .lowpoly import curve_loft, grid_part, extrude, tighten
 
 
@@ -52,79 +53,101 @@ def top(field, frames, spec):
     return grid_part("top", "top", _band(field, spec, theta, bottom, upper), ["spine_02"])
 
 
-def belt(field, frames, spec):
-    theta = 2 * np.pi * np.arange(spec["segments"]) / spec["segments"]
-    low, high = height(frames, spec["bottom"]), height(frames, spec["top"])
-    grid = np.stack([wrap(field, theta, z, spec["lift"] + bulge, _axis_y(field, z), 1.0, torso=True) for z, bulge in ((low, 0.0), ((low + high) / 2, 0.002), (high, 0.0))])
-    buckle = extrude("buckle", "gold", [(-0.026, -0.02), (0.026, -0.02), (0.026, 0.02), (-0.026, 0.02)], grid[1, 0] + [0, -0.004, 0],
-                     np.array([1.0, 0, 0]), np.array([0, 0, 1.0]), 0.008, ["pelvis"])
-    return [grid_part("belt", "belt", grid, ["pelvis"]), buckle]
-
-
-def skirt(field, frames, spec):
-    top_z = height(frames, spec["top"])
-    centre_y = _axis_y(field, top_z)
-    gap = np.radians(spec["gap"])
-    zs = np.linspace(top_z, top_z - spec["length_back"] - 0.02, 40)
+def _bindings(field, frames, bone, side, spec):
+    joint = f"{bone}_{side}"
+    head, tail = frames.bones[joint]
+    length = np.linalg.norm(tail - head)
+    axis = (tail - head) / length
+    lateral = np.cross([0.0, -1.0, 0.0], axis)
+    lateral /= np.linalg.norm(lateral)
+    front = np.cross(axis, lateral)
+    count = spec["segments"]
+    theta = 2 * np.pi * np.arange(count) / count
+    sign = 1 if side == "l" else -1
+    radial = np.cos(theta)[:, None] * front + np.sin(theta)[:, None] * lateral
     parts = []
-    for p in range(spec["panels"]):
-        start = 2 * np.pi * p / spec["panels"] + gap / 2
-        thetas = start + (2 * np.pi / spec["panels"] - gap) * np.linspace(0, 1, spec["columns"] + 1)
-        surface = wrap(field, thetas[None], zs[:, None], spec["lift"], centre_y)
-        hang = np.maximum.accumulate(np.linalg.norm(surface[..., :2] - [0, centre_y], axis=-1), axis=0)
-        grid = np.zeros((spec["rows"], len(thetas), 3))
-        for i, theta in enumerate(thetas):
-            length = spec["length_front"] + (spec["length_back"] - spec["length_front"]) * (1 - np.cos(theta)) / 2
-            for k, f in enumerate(np.linspace(0, 1, spec["rows"])):
-                z = top_z - length * f
-                r = np.interp(z, zs[::-1], hang[::-1, i]) + spec["flare"] * f ** 1.5
-                grid[k, i] = (np.sin(theta) * r, centre_y - np.cos(theta) * r, z)
-        parts.append(grid_part("skirt_panel", "skirt", grid, ["pelvis"], closed=False, inside=np.array([0.0, centre_y, grid[..., 2].mean()])))
+
+    def layer(material, rows):
+        centres = head + np.stack([np.broadcast_to(t, count) for t, _ in rows])[..., None] * (tail - head)
+        rays = np.broadcast_to(radial, centres.shape)
+        surface = sdf.march(field, centres.reshape(-1, 3), rays.reshape(-1, 3), spec["lift"], 0.16, 200)
+        profile = np.array([offset for _, offset in rows])[:, None, None]
+        grid = surface.reshape(centres.shape) + profile * radial
+        parts.append(grid_part(f"{material}_{joint}", material, grid, [joint]))
+        return grid
+
+    def band(material, t, width, lift, clasp=False):
+        half = width / (2 * length)
+        grid = layer(material, [(t - half, lift - 0.004), (t - half * 0.83, lift), (t + half * 0.83, lift), (t + half, lift - 0.004)])
+        if clasp:
+            i = sign * (count // 4 - 1)
+            centre = grid[1:3, i].mean(0)
+            along = grid[1, i + 1] - grid[1, i - 1]
+            along /= np.linalg.norm(along)
+            upright = np.cross(np.cross(along, axis), along)
+            upright /= np.linalg.norm(upright)
+            diamond = np.array([(-0.67, 0), (0, 0.44), (0.67, 0), (0, -0.44)]) * width
+            for material, scale, depth in (("gold", 1, 0.003), ("teal", 0.60, 0.004), ("gold", 0.23, 0.005)):
+                parts.append(extrude(f"stud_{joint}", material, diamond * scale, centre, along, upright, depth, [joint]))
+
+    if bone == "calf":
+        start = spec["top"]
+        rim = start - 0.046 * np.cos(theta) + sign * 0.019 * np.sin(theta)
+        layer("boot", [(rim + (1.01 - rim) * f, 0.0015 * np.cos(f * 9 * np.pi)) for f in np.linspace(0, 1, 18)])
+        layer("teal", [(rim - 0.012, -0.004), (rim - 0.009, 0.007), (rim + 0.055, 0.006), (rim + 0.063, 0.001)])
+        band("trim", rim - 0.002, 0.008, 0.009)
+        band("belt", rim + 0.074, 0.033, 0.010, True)
+        crossing = sign * np.sin(theta) * 0.086
+        band("bracer", 0.585 + crossing, 0.029, 0.005)
+        band("trim", 0.585 - crossing, 0.024, 0.008)
+        band("belt", 0.746, 0.026, 0.005, True)
+        band("belt", 0.914 - 0.027 * np.cos(theta), 0.038, 0.006)
+        band("trim", 0.933 - 0.027 * np.cos(theta), 0.008, 0.008)
+    else:
+        edge = spec["start"] - 0.105 * np.sin(theta) * sign
+        layer("bracer", [(edge + (0.895 - edge) * f, 0.0) for f in np.linspace(0, 1, 10)])
+        layer("teal", [(edge - 0.02, -0.002), (edge - 0.012, 0.004), (edge + 0.12, 0.004)])
+        band("trim", edge, 0.008, 0.006)
+        band("belt", edge + 0.135, 0.023, 0.006, True)
+        band("trim", 0.692 + 0.081 * np.cos(theta), 0.012, 0.004)
+        band("belt", 0.862, 0.022, 0.005, True)
     return parts
 
 
-def mantle(field, frames, spec):
-    collar, hem = height(frames, spec["collar"]), height(frames, spec["hem"])
-    tufts = []
-    for row, (start, end, radius) in enumerate(spec["rows"]):
-        for theta in 2 * np.pi * (np.arange(spec["tufts"]) + 0.5 * (row % 2)) / spec["tufts"]:
-            fractions = np.linspace(start, end, len(spec["profile"]))
-            zs = collar + (hem - collar) * fractions
-            points = np.concatenate([wrap(field, theta, z, spec["lift"] + spec["drape"] * f, _axis_y(field, z)) [None] for z, f in zip(zs, fractions)])
-            outward = np.array([np.sin(theta), -np.cos(theta), 0.0])
-            tufts.append(curve_loft("mantle_tuft", "fur", points, radius * np.array(spec["profile"]), 6, ["spine_03"], up=outward, squash=spec["squash"]))
-    return tufts
-
-
-def _rings(field, head, tail, ts, n, lift):
-    axis = (tail - head) / np.linalg.norm(tail - head)
-    side = np.cross(np.array([0.0, -1.0, 0.0]), axis)
-    side /= np.linalg.norm(side)
-    face = np.cross(axis, side)
-    theta = 2 * np.pi * np.arange(n) / n
-    directions = np.cos(theta)[:, None] * face + np.sin(theta)[:, None] * side
-    return np.stack([sdf.march(field, head + (tail - head) * t, directions, lift + extra, 0.3) for t, extra in ts])
-
-
 def boots(field, frames, spec, side):
-    calf, foot, ball = (frames.frame(f"{b}_{side}") for b in ("calf", "foot", "ball"))
-    n = spec["segments"]
-    leg = _rings(field, calf.head, calf.tail, [(t, 0.0) for t in np.linspace(spec["top"], 0.97, 10)], n, spec["lift"])
-    heel = foot.head + [0.0, 0.04, -0.012]
-    toe = ball.tail + [0.0, -0.02, 0.018]
-    shell = _rings(field, heel, toe, [(t, 0.0) for t in np.linspace(0.0, 1.0, 10)], n, spec["lift"])
-    shell[..., 2] = np.maximum(shell[..., 2], 0.002)
-    cuff = _rings(field, calf.head, calf.tail, [(spec["top"] - 0.04, 0.003), (spec["top"] - 0.015, spec["cuff"]),
-                                              (spec["top"] + 0.03, spec["cuff"] * 0.85), (spec["top"] + 0.055, 0.003)], n + 8, spec["lift"])
-    cuff[1:3, :, 2] += np.where(np.arange(n + 8) % 2 == 0, 0.006, -0.003)
-    return [grid_part(f"boot_{side}", "boot", leg, [f"calf_{side}"]), grid_part(f"boot_foot_{side}", "boot", shell, [f"foot_{side}"]),
-            grid_part(f"cuff_{side}", "fur", cuff, [f"calf_{side}"])]
+    from .lowpoly import loft
+
+    joint = f"foot_{side}"
+    ankle = frames.frame(joint).head
+    scale = (ankle[1] - frames.frame(f"ball_{side}").tail[1]) / 209
+    lateral = np.array([1 if side == "l" else -1, 0, 0])
+    up = np.array([0, 0, 1])
+    sections = np.asarray(spec["last"])
+    parts = _bindings(field, frames, "calf", side, spec)
+
+    def shoe(material, profile, stations, expansion, cap_start=True, cap_end=True):
+        rows = []
+        for i, (forward, inner, outer, height, bottom) in enumerate(stations):
+            forward += expansion * ((i == len(stations) - 1) - (i == 0))
+            origin = [ankle[0], ankle[1] - forward * scale, bottom * scale]
+            width = (outer - inner) / 2 + expansion
+            outline = np.array([(x * width + (outer + inner) / 2, z * (height - bottom) + offset) for x, z, offset in profile])
+            rows.append((origin, lateral, up, scale * outline))
+        parts.append(loft(f"{material}_{joint}", material, rows, [joint], cap_start, cap_end))
+
+    sole = [(-0.92, 0, 0), (-1, 0, 4), (-1, 0, 14), (1, 0, 14), (1, 0, 4), (0.92, 0, 0)]
+    seam = [(-1, 0, 13), (-1, 0, 17), (1, 0, 17), (1, 0, 13)]
+    hide = [(-0.97, 0, 10), (-1, 0, 21), (-0.91, 0.64, 5), (-0.65, 0.87, 0), (-0.35, 0.97, 0), (0, 1, 0),
+            (0.35, 0.97, 0), (0.65, 0.87, 0), (0.91, 0.64, 5), (1, 0, 21), (0.97, 0, 10)]
+    shoe("belt", sole, sections, 3)
+    shoe("trim", seam, sections, 2)
+    shoe("boot", hide, sections[:12], 0, cap_end=False)
+    shoe("bracer", hide, sections[11:], 0, cap_start=False)
+    return parts
 
 
 def bracer(field, frames, spec, side):
-    arm = frames.frame(f"lowerarm_{side}")
-    ts = [(t, spec["lift"] * (1.5 if i in (0, 7) else 0.0)) for i, t in enumerate(np.linspace(spec["start"], 0.98, 8))]
-    return grid_part(f"bracer_{side}", "bracer", _rings(field, arm.head, arm.tail, ts, spec["segments"], spec["lift"]), [f"lowerarm_{side}"])
+    return _bindings(field, frames, "lowerarm", side, spec)
 
 
 def helmet(head, spec):
@@ -230,7 +253,7 @@ def outfit(field, frames, head, skin, spec):
             "Bottom": briefs(field, frames, skin, spec["bottom"], "bottom"), "Belt": belt(field, frames, spec["belt"]),
             "Skirt": skirt(field, frames, spec["skirt"]), "Mantle": mantle(field, frames, spec["mantle"]),
             "Boots": boots(field, frames, spec["boots"], "l") + boots(field, frames, spec["boots"], "r"),
-            "Bracers": [bracer(field, frames, spec["bracers"], s) for s in ("l", "r")],
+            "Bracers": bracer(field, frames, spec["bracers"], "l") + bracer(field, frames, spec["bracers"], "r"),
             "Helmet": helmet(head, spec["helmet"]), "Axe": axe(field, frames, spec["axe"])}
 
 
@@ -246,9 +269,9 @@ def paint(material, pos, nrm, flow, look):
         sel = material == name
         p, uu, vv = pos[sel], u[sel], v[sel]
         edge = np.minimum(vv, 1 - vv)
-        if name in ("top", "bottom", "skirt", "belt", "boot", "bracer", "bra", "panties", "bra_strap"):
+        if name in ("top", "bottom", "bra", "panties", "bra_strap"):
             color = c[name.replace("_strap", "")] * (0.93 + 0.07 * _noise(p, 40))[:, None]
-            if name in ("skirt", "bracer", "bra", "panties"):
+            if name in ("bra", "panties"):
                 trim = np.clip(1 - edge / 0.09, 0, 1)[:, None]
                 color = color * (1 - trim) + c["trim"] * trim
             if name in ("top", "bottom"):
@@ -258,13 +281,28 @@ def paint(material, pos, nrm, flow, look):
                 drop = np.clip((p[:, 2].max() - p[:, 2] - 0.05) / 0.1, 0, 1)
                 cleft = (0.68 * np.clip(nrm[sel, 1], 0, 1) * np.exp(-(p[:, 0] / 0.018) ** 2) * drop)[:, None]
                 color = color * (1 - cleft) + c["cleft"] * cleft
-            if name == "boot":
-                wraps = np.abs(((vv * 9 + uu) % 1.0) - 0.5) < 0.1
-                color = np.where(wraps[:, None], c["boot"] * 1.35, color)
             out[sel] = color
-        elif name == "fur":
-            noise = 0.55 * _noise(p, 220) + 0.45 * _noise(p, 70)
-            out[sel] = c["fur_shade"] + (c["fur"] - c["fur_shade"]) * np.clip(0.15 + 0.5 * noise + 0.6 * vv, 0, 1)[:, None]
+        elif name in ("tunic", "skirt", "teal"):
+            x, y, z = p.T
+            weave = np.sin((x + y + z) * 950) * np.sin((x + y - z) * 950)
+            fold = np.sin(2 * np.pi * uu + p @ [24, 21, 14])
+            light = 0.95 + 0.075 * fold + 0.038 * weave + 0.036 * _noise(p, 60)
+            color = c[name] * light[:, None]
+            if name == "skirt":
+                hem = np.clip(vv, 0, 1)
+                diamond = np.abs(np.abs((uu * 5 % 1) - 0.5) + np.abs(hem - 0.085) * 10 - 0.345)
+                trim = np.maximum(0.86 * np.exp(-((hem - 0.03) / 0.008) ** 2), 0.7 * np.exp(-(diamond / 0.065) ** 2))
+                color += (c["trim"] - color) * trim[:, None]
+            out[sel] = color
+        elif name in ("belt", "strap", "boot", "bracer"):
+            rim = np.clip(edge, 0, 0.5)
+            grain = 0.068 * np.sin(p @ [29, 68, 153]) + 0.13 * (_noise(p, 99) - 0.5)
+            color = c[name] * (0.95 + grain - 0.19 * np.exp(-rim / 0.052))[:, None]
+            scuff = np.exp(-((rim - 0.038) / 0.02) ** 2)
+            out[sel] = color + (c["trim"] - color) * (0.18 * scuff)[:, None]
+        elif name == "gold":
+            highlight = np.clip(nrm[sel] @ [0.27, -0.31, 0.86], -1, 1)
+            out[sel] = c[name] * (0.87 + 0.3 * highlight + 0.08 * _noise(p, 82))[:, None]
         elif name == "wood":
             out[sel] = c["wood"] * (0.88 + 0.12 * np.sin(vv * 90 + np.sin(uu * 30) * 2))[:, None]
         else:

@@ -32,7 +32,7 @@ def check(arm, body):
     centres = {side: arm.matrix_world @ arm.data.bones["eye_" + side].head_local for side in eyes}
     globes = {side: surface(eye) for side, eye in eyes.items()}
     lateral = (centres["l"] - centres["r"]).normalized()
-    views = {(side, yaw): [] for side in eyes for yaw in (0, 50)}
+    views = {(side, yaw): [] for side in eyes for yaw in (-50, -30, -10, 0, 10, 30, 50)}
     for amount in (0.0, 0.5, 1.0):
         for side, eye in eyes.items():
             upper, lower = json.loads(eye["iris"])["lids"]

@@ -3,6 +3,7 @@ import json
 import bpy
 import numpy as np
 
+from . import human
 from .mesher import _vertices, _set_vertices, vertex_normals
 from .skin import _mask, lid_margins
 
@@ -32,11 +33,15 @@ def sculpt(body, centres, spec):
     co[:, 0] += x * np.interp(-z, drop, width) * jaw
     co[:, 1] += np.interp(-z, drop, inset) * front
     co[:, 2] += np.interp(-z, drop, lift) * front
-    for centre in centres:
-        axis = np.array([np.sign(centre[0]), 1, 1])
-        for offset, sigma, shift in spec["planes"]:
-            weight = np.exp(-np.sum(((co - centre - axis * offset) / sigma) ** 2, 1))
-            co += np.outer(weight, axis * shift)
+    cheek = _smoothstep((lateral - 0.032) / 0.025) * _smoothstep((0.038 - y) / 0.034)
+    cheek *= _smoothstep((-z - 0.012) / 0.017) * _smoothstep((z + 0.112) / 0.025)
+    co -= spec["cheek_smooth"] * cheek[:, None] * human._relief(body, co, 2)
+    local = (co - np.mean(centres, 0)) * 1000
+    for offset, sigma, shift in spec["planes_mm"]:
+        for side in (-1, 1) if offset[0] else (1,):
+            axis = np.array([side, 1, 1])
+            weight = np.exp(-np.sum(((local - axis * offset) / sigma) ** 2, 1))
+            co += np.outer(weight, axis * shift) * 0.001
     _set_vertices(body, co)
 
 
@@ -87,6 +92,7 @@ def lid_weights(body, centres, radius, spec):
         _, _, _, probe_top, probe_bottom, _ = _opening(probe, centre, margin)
         widest = float(probe_top[0] - probe_bottom[0])
         share = np.clip(gap / widest, 0, 1)
+        share += spec["inner_closure"] * _smoothstep(-azimuth / 0.75) * share * (1 - share)
         middle = (top + bottom) / 2
         upper = np.where(elevation >= middle, _smoothstep(1 - (elevation - top) / spec["band"]), 0.0) * near * share
         lower = np.where(elevation < middle, _smoothstep(1 - (bottom - elevation) / spec["band"]), 0.0) * near * share

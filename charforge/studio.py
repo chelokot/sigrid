@@ -25,15 +25,17 @@ def light(name, location, power, diameter, color):
     aim(obj, location, 1)
 
 
-def studio(path):
+def studio(path, outfit="Bikini"):
     scene = bpy.context.scene
     arm = bpy.data.objects["Armature"]
     body, hair = bpy.data.objects["Body"], bpy.data.objects["Hair"]
+    clothes = {"Bikini": {"Top"}, "Dressed": {"Mantle", "Belt", "Skirt", "Boots", "Bracers"}}
+    shown = {"Body", "Eye_L", "Eye_R", "Hair", "Bottom"} | clothes[outfit]
     bpy.ops.object.select_all(action="DESELECT")
     arm.hide_set(True)
     for obj in list(scene.objects):
         if obj.type == "MESH":
-            hidden = obj.name not in {"Body", "Eye_L", "Eye_R", "Hair", "Top", "Bottom"}
+            hidden = obj.name not in shown
             obj.hide_set(hidden)
             obj.hide_render = hidden
     for target in (arm, body.data.shape_keys, hair.data.shape_keys):
@@ -66,7 +68,7 @@ def studio(path):
     scene.render.resolution_percentage = 100
     scene.view_settings.view_transform = "Standard"
     scene.view_settings.exposure = -1.05
-    scene.render.filepath = "//Sigrid.png"
+    scene.render.filepath = "//" + os.path.splitext(os.path.basename(path))[0] + ".png"
     for material in bpy.data.materials:
         if material.use_nodes:
             for node in material.node_tree.nodes:
@@ -86,4 +88,4 @@ def studio(path):
 
 
 if __name__ == "__main__":
-    studio(sys.argv[sys.argv.index("--") + 1])
+    studio(*sys.argv[sys.argv.index("--") + 1:])

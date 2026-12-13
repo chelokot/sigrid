@@ -121,6 +121,21 @@ def _curve(points, axis_values, count):
     return np.stack(fit, 1)
 
 
+def freckles(points):
+    x, y, z = points.T
+    cheek = np.exp(-((np.abs(x) - 0.041) / 0.021) ** 2 - ((z + 0.023) / 0.009) ** 2)
+    bridge = np.exp(-(x / 0.024) ** 2 - ((z + 0.023) / 0.007) ** 2)
+    mask = (cheek + bridge * 0.68) * np.clip((0.002 - y) / 0.008, 0, 1)
+    dots = np.zeros_like(x)
+    cluster = mask > 0.05
+    plane = np.column_stack((x[cluster], z[cluster]))
+    rng = np.random.default_rng(42)
+    for spot in rng.uniform([-0.062, -0.039], [0.062, -0.007], (240, 2)):
+        delta = (plane - spot) / rng.uniform(0.00055, 0.00155)
+        dots[cluster] += rng.uniform(0.11, 0.31) * np.exp(-np.sum(delta ** 2, axis=1))
+    return np.minimum(mask * dots, 0.33)
+
+
 def paint(body, frames, eyes, look, face, size):
     concavity, occlusion = relief(body, GridField(body))
     window = vulva_window(_vertices(body), look["vulva"])
@@ -146,11 +161,6 @@ def paint(body, frames, eyes, look, face, size):
     color[posterior] *= (1 + weight * (0.105 * arch - 0.25 * crease))[:, None]
     (left, radius), (right, _) = eyes
     bridge = (left + right) / 2 + [0, -0.012, -0.018]
-    blush = look["blush"]
-    for centre in (left, right):
-        cheek = centre + np.array(blush["offset"]) * [np.sign(centre[0]), 1, 1]
-        color = _over(color, c["blush"], blush["amount"] * _gauss(pos, cheek, blush["sigma"]))
-    color = _over(color, c["blush"], 0.25 * _gauss(pos, bridge + [0, -0.02, -0.012], 0.008))
     for centre in (left, right):
         side = np.sign(centre[0])
         color = _over(color, c["contour"], 0.07 * _gauss(pos, centre + [side * 0.034, 0.012, -0.05], 0.011))
@@ -178,39 +188,62 @@ def paint(body, frames, eyes, look, face, size):
     detail = np.minimum(np.linalg.norm(sockets, axis=1), np.linalg.norm(nose, axis=1))
     layer[painted, 3] *= np.clip(3 * (detail - 0.8), 0, 1)
     color = color * (1 - layer[:, 3:]) + tone * layer[:, 3:]
+    blush = look["blush"]
+    face_area = (pos[:, 2] > left[2] - 0.11) & (pos[:, 1] < left[1] + 0.05)
+    cheek = _gauss(lateral[face_area], left + blush["offset"], blush["sigma"])
+    tip = _gauss(pos[face_area], bridge + [0, -0.039, -0.025], 0.008)
+    color[face_area] = _over(color[face_area], c["blush"], blush["amount"] * cheek + 0.19 * tip)
+    color[face_area] = _over(color[face_area], c["freckle"], freckles(pos[face_area] - (left + right) / 2))
     lips = np.clip(masks["lips"] * 1.3, 0, 1)
-    color = _over(color, c["lips"], 0.58 * lips)
+    color = _over(color, c["lips"], 0.75 * lips)
     lip = pos[masks["lips"] > 0.5]
     bins = np.round(lip[:, 0] / 0.0015)
     seam = np.array([lip[bins == b][np.argmax(lip[bins == b][:, 1])] for b in np.unique(bins) if (bins == b).sum() > 3])
     seam = _curve(seam, seam[:, 0], 24)
     mouth = (np.abs(pos[:, 0]) < 0.04) & (np.abs(pos[:, 2] - seam[:, 2].mean()) < 0.02) & (pos[:, 1] < left[1])
-    line = texture._coverage(_stroke(pos[mouth][:, [0, 2]], seam[:, [0, 2]], np.full(len(seam), 0.001)), 0.001)
+    edge = seam[:, [0, 2]]
+    edge[:, 1] += 0.0007 * np.exp(-((np.abs(edge[:, 0]) - 0.008) / 0.004) ** 2)
+    widths = 0.00155 - 0.0009 * (edge[:, 0] / np.max(np.abs(edge[:, 0]))) ** 4
+    line = texture._coverage(_stroke(pos[mouth][:, [0, 2]], edge, widths), 0.001)
     height = pos[mouth, 2] - np.interp(pos[mouth, 0], seam[:, 0], seam[:, 2])
-    color[mouth] *= (1 - 0.19 * lips[mouth] * np.tanh(height / 0.002))[:, None]
-    color[mouth] = _over(color[mouth], c["lip_line"], line * 0.9)
-    color = _over(color, c["eyeshadow"], np.clip(masks["eyelids"], 0, 1) * 0.45)
+    gloss = np.exp(-((height + 0.006) / 0.0025) ** 2 - (pos[mouth, 0] / 0.012) ** 2)
+    color[mouth] *= (1 + lips[mouth] * (0.13 * gloss - 0.055 * np.tanh(height / 0.002)))[:, None]
+    fade = np.clip((0.023 - np.abs(pos[mouth, 0])) / 0.011, 0, 1)
+    color[mouth] = _over(color[mouth], c["lip_line"], line * fade * 0.78)
+    color = _over(color, c["eyeshadow"], np.clip(masks["eyelids"], 0, 1) * 0.24)
     centres = [e[0] for e in eyes]
     for centre, margin, lid in zip(centres, lid_margins(body, centres), upper_lids(body, centres)):
         side = np.sign(centre[0])
         near = (np.abs(pos[:, 0] - centre[0]) < 0.04) & (np.abs(pos[:, 2] - centre[2]) < 0.035) & (pos[:, 1] < centre[1] + 0.01)
         lash = np.vstack([lid, lid[-1] + [side * 0.0075, 0.003, 0.0035]])
-        width = np.r_[np.linspace(0.0012, 0.0035, len(lid)), 0.0004]
-        fold = _stroke(pos[near][:, [0, 2]], lash[:, [0, 2]], width)
-        color[near] = _over(color[near], c["lash"], 0.42 * np.exp(-(np.maximum(fold, 0) / 0.004) ** 2))
+        width = np.r_[np.linspace(0.0012, 0.0043, len(lid)), 0.0004]
+        plane = pos[near][:, [0, 2]]
+        fold = _stroke(plane, lash[:, [0, 2]], width)
+        arch = lid[:, [0, 2]] + [0, 0.004]
+        crease = _stroke(plane, arch, 0.0011 * np.sin(np.linspace(0, np.pi, len(lid))))
+        color[near] = _over(color[near], c["lash"], 0.25 * np.exp(-(np.maximum(fold, 0) / 0.003) ** 2))
+        color[near] = _over(color[near], c["lip_line"], 0.44 * texture._coverage(crease, 0.0016))
         color[near] = _over(color[near], c["lash"], texture._coverage(_stroke(pos[near], lash, width), 0.0005))
         lower = margin[margin[:, 2] <= centre[2] - 0.003]
         low = _curve(lower, lower[:, 0] * side, 10)
         color[near] = _over(color[near], c["lash"], 0.35 * texture._coverage(_stroke(pos[near], low, np.full(10, 0.0006)), 0.0006))
-        front = near & (nrm[:, 1] < -0.2)
+        front = near & (nrm[:, 1] < -0.15)
         x, _, z = (pos[front] - centre).T
         x *= side
         path, arch = np.array(look["brow"]["path"]).T
         delta = z - np.interp(x, path, arch)
         half = np.interp(x, path, look["brow"]["width"]) / 2
-        ends = np.maximum(path[0] - x - delta * 0.2, x - path[-1])
-        cover = texture._coverage(np.maximum(ends, np.abs(delta) - half), 0.001)
-        color[front] = _over(color[front], c["brow"], cover * (0.92 - 0.08 * np.clip(delta / half, -1, 1)))
+        ends = np.maximum(path[0] - x - delta * 0.22, x - path[-1])
+        distance = np.maximum(ends, np.abs(delta) - half)
+        cover = texture._coverage(distance, 0.001)
+        surround = np.exp(-(np.maximum(0, distance) / 0.003) ** 2)
+        color[front] = _over(color[front], c["contour"], 0.21 * surround)
+        slope = np.clip(delta / half, -1, 1)
+        crown = np.clip((slope - 0.18) * 3, 0, 1)
+        roots = np.clip((x - path[0]) / 0.004, 0, 1)
+        grain = 0.045 * np.sin((x - delta * (1.2 + 19 * x)) * 3670)
+        opacity = (0.96 - 0.22 * crown + grain) * (0.81 + 0.19 * roots)
+        color[front] = _over(color[front], c["brow"], cover * opacity)
     return pix, np.clip(color, 0, 1)
 
 

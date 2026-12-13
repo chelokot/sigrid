@@ -45,11 +45,13 @@ def paint(pos, centre, look):
     color = _over(np.repeat(c["sclera"][None], len(pos), 0), c["sclera_edge"], np.clip((angle - 55) / 40, 0, 1))
     t = np.clip((angle - pupil_angle) / (iris_angle - pupil_angle), 0, 1)
     iris = c["iris_inner"][None] * (1 - t[:, None]) + c["iris_outer"][None] * t[:, None]
-    iris = _over(iris, c["iris_ring"], np.clip(1 - np.abs(t - 0.22) / 0.12, 0, 1) * 0.8)
-    iris *= (0.85 + 0.15 * np.sin(phi * 23 + np.sin(phi * 7) * 2))[:, None]
+    collar = 0.17 + 0.055 * np.sin(phi * 17 + 0.65 * np.sin(phi * 5))
+    iris = _over(iris, c["iris_ring"], 0.55 * np.exp(-((t - collar) / 0.13) ** 2))
+    fibre = np.sin(phi * 23 + 2 * np.sin(phi * 7) + t) + 0.44 * np.cos(phi * 51 - t * 3)
+    iris *= ((0.86 + 0.12 * fibre) * (1 - 0.49 * np.sin(phi)))[:, None]
     inside = np.clip((iris_angle - angle) / 1.2, 0, 1)[:, None]
     color = color * (1 - inside) + iris * inside
-    color = _over(color, c["limbus"], np.clip(1 - np.abs(angle - iris_angle + 1.2) / 2.2, 0, 1))
+    color = _over(color, c["limbus"], np.clip(1.5 - np.abs(angle - iris_angle + 1.1) / 2.4, 0, 1))
     color = _over(color, c["pupil"], np.clip((pupil_angle - angle) / 1.0, 0, 1))
     color *= (1 - look["lid_shadow"] * np.clip((d[:, 2] - 0.15) / 0.35, 0, 1))[:, None]
     for spot_angle, spot_phi, spot_radius, strength in look["catchlights"]:

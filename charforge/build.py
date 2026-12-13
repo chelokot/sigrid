@@ -8,7 +8,7 @@ sys.path.insert(0, ROOT)
 import bpy
 import numpy as np
 
-from charforge import human, muscles, proportion, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout, contour, torso
+from charforge import human, muscles, proportion, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout, contour, torso, wardrobe
 from charforge.mesher import GridField, _set_vertices, _vertices, decimate, select, soften, subdivide, vertex_normals
 
 PROTECTED = ("head", "neck", "hand", "foot", "ball", "thumb", "index", "middle", "ring", "pinky")
@@ -199,6 +199,8 @@ def main():
             materials = solidify(obj, char.OUTFIT_SOLID[name], materials)
         soften(obj, np.full(len(obj.data.vertices), char.LOWPOLY["cloth"][name]))
         rig.transfer_weights(body, obj, char.OUTFIT_BONES[name])
+        if name == "Skirt":
+            wardrobe.drape(obj, armature)
         garments.append((obj, materials))
 
     texture.pack([hair_obj], margin=0.004)
