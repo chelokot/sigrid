@@ -1,34 +1,35 @@
-# Sigrid: jiggle-ready Viking heroine (18+)
+# Sigrid · Jiggle Lab
 
-A muscular redhead Viking built procedurally in Blender. It ships as:
-- a nude anatomical base body, with separate clothes;
-- a UE-Mannequin-style rig with soft-tissue jiggle bones;
-- ten animations;
-- a three.js "Jiggle Lab" that simulates the flesh in real time.
+Sigrid is an adult Viking built procedurally in Blender. The web viewer opens on **Sway**. Drag to orbit, click the character to send a ripple across the surface, and switch between the studio and the playable fjord.
+
+Open `release/Sigrid.html` in a WebGL 2 browser. It contains the GLB, four original reference images and the renderer. It works offline. To generate it from the exported model run `npm ci` and `npm run pack` in the project root.
+
+Open `release/Sigrid.blend` for the lit Blender scene. Press Space to play the baked Sway loop. The other outfits and the armature are hidden in the Outliner. The five cameras are orthographic. Use the web viewer for interactive springs and surface ripples. The raw asset in `output/sigrid` keeps all layers visible and all tracks muted.
+
+**Compare** places the artwork over a posed 3D model. Choose front three-quarter, side, rear three-quarter or back, then drag the divider to inspect the alignment. Each view sets the camera and limb rotations on the same mesh. **Done** restores the previous outfit, pose and camera. The four images were generated separately and disagree in places.
+
+**J** toggles secondary motion during playback. Try a jump at ¼ speed or switch between Sway and Run. **H** hides the controls. Click Show controls or press H again to restore them.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `output/sigrid/sigrid.glb` | Runtime asset (≈6 MB). Includes the body, eyes, hair with lashes and a bubble ponytail, 11 outfit pieces, a 96-bone skin and 10 animations. Jiggle parameters live in bone `extras`; body colliders and the ground speed of each clip (`travel`, m/s) live in the armature `extras`. |
+| `output/sigrid/sigrid.glb` | Body, eyes, hair with lashes and a woven braid, 11 outfit pieces and 11 animations. Bone `extras` store the spring settings. Armature `extras` store colliders and each clip’s `travel` speed in m/s. |
 | `output/sigrid/sigrid.fbx` | The same asset for Unity or Unreal. Every animation is a separate take. |
 | `output/sigrid/sigrid.blend` | Editable source with packed textures. Each animation is a muted NLA track; unmute one to preview it. |
 | `output/sigrid/sigrid_*.png` | Textures: skin 2048², outfit 2048², hair 1024², eyes 512². |
-| `viewer/index.html` | Jiggle Lab. |
-| `viewer/world.js` | The scene around her: terrain, paved plaza, path, longhouse, fence, stone circle, campfire, mirror, trees, rocks, wind-swept grass, clouds, plus walk colliders. |
+| `viewer/index.html` | Jiggle Lab source. The raw development page loads Three.js from a CDN. |
+| `viewer/studio.js`, `viewer/views.js` | Studio lighting, foot contact shadows and reference alignment. |
+| `viewer/dynamics.js` | Springs, surface ripples and garment contacts. |
+| `viewer/world.js`, `viewer/fjord.js` | Walkable landscape, shoreline, longship, birds, moving water and reflections. |
 | `viewer/player.js` | Play mode: third-person controller, camera and clip state machine. |
-| `game/` | The Godot 4.7 version: the same lab, world and play mode as a native Linux and Windows build and a web build. See "Godot game". |
+| `game/` | Earlier Godot client with its own world, solver and export pipeline. |
 
-**Mesh:** about 41k triangles in total.
+The exported meshes total 66,250 triangles across all outfit pieces and the character.
 
-**Stylized low-poly look:** the body is decimated by region.
-- Hands, feet, breasts and the crotch keep full density.
-- The front of the torso and limbs keeps 88%.
-- Everything else keeps 72%.
+The body retains dense geometry at the hands, feet, facial features, breasts and crotch. Other regions are subdivided, shaped with `charforge/characters/sigrid_detail.npy` and decimated. Normals blend faceted and smooth shading by region.
 
-Before decimation the free regions are subdivided and displaced by a vector displacement map (`charforge/characters/sigrid_detail.npy`, baked from the generated sculpt), so the facets follow real muscle forms. Normals are a blend of face and smooth normals. The breasts and belly are blended smoother than the rest.
-
-**Rig:** 96 bones. It combines the UE-Mannequin-style MakeHuman `game_engine_with_breast` skeleton with 21 soft-tissue spring bones, 15 hair spring bones and 6 eye and eyelid bones.
+The Blender rig has 95 bones, including 24 soft-tissue springs, 12 hair springs and 6 eye and eyelid bones. The GLB skin lists 96 joints including the exporter’s `neutral_bone`. Where more than four bones affect a vertex, the exporter fits four weights against sampled poses, then restores the full editable weights for FBX and Blender.
 
 **Outfit pieces:** each is its own object, so an engine can toggle them one by one: `Breastband`, `Panties`, `Top`, `Bottom`, `Belt`, `Skirt`, `Mantle`, `Boots`, `Bracers`, `Helmet`, `Axe`. Garments are layered by their offset from the skin, so underwear sits closer to the body than outer clothes. `Top` and `Bottom` are a matching set. The bottom and the panties are low-rise briefs: a thin side band, a front triangle and a cheeky back panel that bridges the cleft.
 
@@ -37,6 +38,7 @@ Before decimation the free regions are subdivided and displaced by a vector disp
 | Clip | What happens |
 |---|---|
 | `Idle` | Contrapposto weight shift with a hand on the hip, and breathing. |
+| `Sway` | Four-second loop. The head leads the shoulders, the pelvis counter-rotates and the wrists trail the change of direction. |
 | `Walk` | Heel strike → flat → heel lift with the toes bending → toe-off. |
 | `Run` | Has a flight phase and pumping arms. |
 | `Crouch` | Low ready stance with breathing. |
@@ -105,7 +107,7 @@ Open `http://127.0.0.1:8765/viewer/`.
   - Skin uses a matte physical material with a subsurface-scattering approximation: warm light bleeds through at thin edges. A "Skin scatter" slider controls it.
   - Ambient occlusion (GTAO) is on by default. Depth of field is an optional DOF toggle, off by default because it also softens the character. Post-processing runs with 4× MSAA.
   - A final contrast and saturation pass stands in for Blender's "AgX Medium High Contrast" look.
-  - AgX tone mapping, the same as the Blender demo render, so colours match across the viewer, Blender and the demo.
+  - Studio uses neutral lights and a grey backdrop. Fjord uses AgX tone mapping and a separate contrast and saturation pass.
 - A low-poly Nordic scene: sky dome with sun glow and clouds, hills, a paved plaza, a dirt path with stepping stones to a longhouse, a fence, a stone circle, a runestone, a campfire with flickering light, pines and birches, mossy rocks, bushes and wind-swept grass with flowers. A full-length mirror stands at the plaza edge. It has image-based lighting from the sky, a warm key light with soft shadows, a cool rim light and fog.
 - Neck tendons tense with head rotation and effort: the side opposite the turn bulges.
 - Outfit presets (Nude, Underwear, Bikini, Dressed, Warrior) toggle whole sets. Each piece also has its own switch.
@@ -119,9 +121,25 @@ Open `http://127.0.0.1:8765/viewer/`.
   - Ground speed matches each clip's `travel` speed, so the feet don't slide. The punch plays on the upper body only, so it works while walking or running. She collides with trees, rocks, the house, the fence and the mirror.
 - Camera presets are placed relative to bones, so they fit any character. There is also a follow-body camera, a turntable, faceted shading and spring markers.
 
+## Verifying the export
+
+Run these checks after building the GLB and packing the offline viewer. The browser check needs Playwright Chromium or its executable path in `CHROMIUM`. The image comparison needs NumPy and OpenCV.
+
+```bash
+npm test
+node viewer/review.js
+python3 viewer/measure.py release/review
+for check in contour cloth blink; do
+  blender --factory-startup -b --python-exit-code 1 -P charforge/tests/$check.py -- output/sigrid/sigrid.glb || exit 1
+done
+blender -b output/sigrid/sigrid.blend --python-exit-code 1 -P charforge/tests/packing.py
+```
+
+The browser check saves the canvas directly at 1086 × 1448 with the reference overlay excluded. `measure.py` estimates foreground from the warm colour of the character and fills holes. It reports silhouette intersection over union, the share of the foreground union within a CIELAB distance of 10, and mean colour distance inside the intersection. Each view has equal weight. These measurements depend on lighting and registration. The geometry tests instead reimport the asset and inspect landmark positions, mesh contacts and eyelid closure.
+
 ## Godot game (`game/`)
 
-The Godot version is the performance path. It has the same character, lab, world and play mode as the three.js viewer. It is code-first: every scene, mesh and material is generated by scripts, and there is no hand-edited scene.
+Godot builds its own scenes and materials from scripts. The new reference comparison, fjord and web dynamics are specific to the three.js client. Rebuild Godot’s baked assets separately to pick up a new model.
 
 ```bash
 game/build.sh
@@ -149,7 +167,7 @@ Run the editor build with `godot --path game`. Serve `game/build/web/` over HTTP
 
 | Part | Where it runs |
 |---|---|
-| Springs (`springs.gd`) | `SkeletonModifier3D` after the animation: the same solver, substeps, colliders and coupling as the viewer. |
+| Springs (`springs.gd`) | Godot’s `SkeletonModifier3D` applies spring movement after animation. |
 | Face (`face.gd`) | `SkeletonModifier3D` before the springs: gaze, blinks, lids, breathing, moods, blend shapes and pupil dilation. |
 | Skin ripple | GPU. Two ping-pong `SubViewport` passes (`flesh_step.gdshader`) integrate the per-vertex waves. Each pass skins the vertex from three frames of bone matrices to get its acceleration. |
 | Limb push, neck tendons, skin hiding, helmet tuck | The vertex and fragment shaders (`skin`, `garment`, `hair`). |
@@ -183,18 +201,18 @@ Every jiggle bone carries `extras.jiggle`, a JSON string:
 **Bones:**
 - Breasts, as a two-stage chain: `breast_l/r` → `breast_tip_l/r`.
 - Glutes: `glute_l/r`, `glute_low_l/r`.
-- Thighs: `thigh_front_l/r`, `thigh_back_l/r`, `thigh_inner_l/r`.
-- Hips: `hip_l/r`. Belly: `belly`.
+- Thighs use `thigh_front_l/r`, `thigh_back_l/r`, `thigh_inner_l/r` and `thigh_outer_l/r`.
+- Hips use `hip_l/r`. The lower abdomen follows `belly` via `belly_lower` with a 45 ms time constant.
 - Upper arms: `arm_jiggle_l/r`. Calves: `calf_jiggle_l/r`.
-- The hair chains: ponytail `braid_01..06`, temple braids `braid_temple_l_01..03` and `braid_temple_r_01..03`, face lock `braid_lock_r_01..03`. Each hair piece is weighted to its own chain only.
+- The main braid uses `braid_01..06`. Two face locks use `braid_lock_0_01..03` and `braid_lock_1_01..03`.
 
 Each soft-tissue bone takes its skin weight **only from its parent bone**, inside a smooth surface falloff. With no jiggle the deformation is therefore exactly the original skinning. Joints never tear, even in splits and kicks.
 
 **Solver, per bone (see `Spring` in the viewer):**
 1. Put the bone back at its animated rest pose. Its tail is the goal.
-2. Integrate a damped spring point toward the goal. The spring is set by `frequency` (Hz) and `damping` (damping ratio) and runs at a 240 Hz fixed step. Gravity counts only as a change relative to the bind pose, so the modelled shape stays at rest.
+2. Derive acceleration from the animated goal. Integrate the damped response in steps of at most 1/240 second. Apply greater resistance along the surface normal and compensate for gravity in the bind pose.
 3. Soft tissue gets a second, faster stage that follows the first. The two cascaded stages give the overshoot-then-wobble feel.
-4. Constrain the point to a cone of `limit` degrees around the goal and to `length·(1±squash)`, removing the outward velocity at the constraint.
+4. Limit the displacement using the bone length and angular limit. Remove outward velocity when the simulation reaches its travel limit.
 5. Apply the result three ways:
    - rotate the bone toward the point;
    - slide it by `translate` × displacement;
@@ -208,9 +226,7 @@ Each soft-tissue bone takes its skin weight **only from its parent bone**, insid
 **Skin ripple (viewer only):** a per-vertex second layer adds surface waves on top of the bones.
 1. Soft vertices come from the jiggle weights.
 2. They are CPU-skinned and pulled toward their skinned positions by damped springs, with neighbour coupling so waves travel across the surface.
-3. The offset is pushed back through the inverse skinning matrix into a morph target, so the GPU skinning stays intact.
-
-It costs under 1 ms per frame.
+3. Transform the offset into local space for the GPU’s `deform` vertex attribute. Suppress visible ripples under fitted garments.
 
 ## Colour grading and demo render
 
@@ -229,9 +245,9 @@ The build needs **Blender 4.2** and the **MPFB 2.0.17** extension (MakeHuman for
 ```bash
 blender --command extension install-file -r user_default -e assets/downloads/mpfb-2.0.17.zip
 blender -b -P charforge/build.py -- sigrid output/sigrid
+mkdir -p release
+blender -b output/sigrid/sigrid.blend --python-exit-code 1 -P charforge/studio.py -- release/Sigrid.blend
 ```
-
-A full build, from nothing to GLB, FBX and blend, takes about 3 minutes.
 
 ## Pipeline (`charforge/`)
 
@@ -241,7 +257,8 @@ A full build, from nothing to GLB, FBX and blend, takes about 3 minutes.
 | `muscles.py` | Surface-anchored SDF muscle volumes (abs, delts, quads, calves…) pushed out along normals for definition. |
 | `skin.py` | Procedural skin painting from MakeHuman UV masks and 3D landmarks. Covers tone, flush, cavity/AO, freckles, blush and contour, lips, brows, liner, eyeshadow, areolae, vulva shading and nails. Also carves a modest vulva. |
 | `eyes.py` | Eyeballs and painted irises with catchlights. |
-| `hair.py` | Hair built by probing the skull SDF: puffy lobes scattered over the scalp (growing toward the nape, flowing to the bun and the ponytail), a pumpkin bun with a black band, a swept fan at the nape, a face-framing lock, temple braids, a bubble ponytail resting on the body, lashes. |
+| `contour.py`, `torso.py` | Shape the pelvis, thigh sweep, shoulders, arms and abdomen before fitting clothing. |
+| `hair.py` | Sculpt swept locks, weave three strands down the shoulder, fit lashes to the lids and bake local occlusion between strands. |
 | `gear.py` | Viking outfit pieces probed around the body. Their weights are copied from the body, so clothes follow the jiggle. |
 | `cutout.py` | Garments cut out of the body surface by a region function. Triangles near the cut are refined so narrow bands survive, then the shell is lifted off the skin and relaxed so it spans hollows like real fabric. |
 | `jiggle.py` | Jiggle bone placement, parent-only weight transfer, breast tip chains, physics tags and colliders. |

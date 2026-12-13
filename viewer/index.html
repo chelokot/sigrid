@@ -3,16 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jiggle Lab</title>
+<title>Sigrid · Jiggle Lab</title>
 <style>
-  :root { --bg: #2a2d35; --panel: rgba(16, 17, 22, 0.78); --text: #eceef2; --muted: #9aa0ad; --accent: #e8793e; --line: rgba(255, 255, 255, 0.08); }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 0.8125rem/1.4 system-ui, sans-serif; overflow: hidden; }
+  :root { --bg: #1c2329; --panel: #151d23eb; --text: #fff9ec; --muted: #bcc7ca; --accent: #f3b67f; --line: #ffffff20; color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 0.82rem/1.45 system-ui, sans-serif; overflow: hidden; }
   canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-  #panel { position: absolute; top: 0.75rem; left: 0.75rem; width: 17rem; max-height: calc(100% - 1.5rem); overflow-y: auto; overflow-x: hidden; background: var(--panel); backdrop-filter: blur(0.5rem);
-           border: 1px solid var(--line); border-radius: 0.75rem; padding: 0.75rem 0.9rem; box-sizing: border-box; }
-  #panel h1 { font-size: 1rem; margin: 0 0 0.15rem; letter-spacing: 0.02em; }
+  #panel { position: absolute; top: 1.25rem; left: 1.25rem; width: 20rem; max-height: calc(100% - 2.5rem); overflow: auto; background: var(--panel); backdrop-filter: blur(1rem);
+           border: 1px solid var(--line); border-radius: 0.9rem; padding: 1.15rem; box-sizing: border-box; box-shadow: 0 1rem 3rem #1418202e; scrollbar-width: thin; }
+  #panel h1 { font: 1.85rem Georgia, serif; margin: 0 0 1rem; letter-spacing: 0.15em; display: flex; align-items: center; gap: .75rem; }
+  #panel small { font: 600 .68rem system-ui; color: var(--accent); letter-spacing: .18em; }
+  #panel h1 svg { width: 1.4rem; stroke: var(--accent); stroke-width: 1.6; fill: none; }
+  #panel .buttons, #panel .chips { gap: .4rem; }
+  #panel .buttons button, #clips button { flex: 1 0 auto; }
+  #panel .scene { margin-top: 1.1rem; padding-top: .9rem; border-top: 1px solid var(--line); }
+  #panel .scene button { padding: .55rem .6rem; }
+  #panel .scene #play { color: var(--accent); }
   #panel p { margin: 0 0 0.6rem; color: var(--muted); }
-  #panel h2 { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0.8rem 0 0.35rem; }
+  #panel h2 { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.13em; color: var(--muted); margin: 1.1rem 0 0.5rem; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0.25rem 0; }
   .row > span { flex: 0 0 5.2rem; white-space: nowrap; }
   .row input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
@@ -25,7 +32,7 @@
   input[type=checkbox] { accent-color: var(--accent); }
   #tabs { display: flex; gap: 0.2rem; margin: 0.5rem 0 0.2rem; padding: 0.2rem; background: rgba(255, 255, 255, 0.05); border-radius: 0.55rem; }
   #tabs button { flex: 1; padding: 0.3rem 0; border: none; background: transparent; color: var(--muted); font-size: 0.75rem; }
-  #tabs button.on { background: var(--accent); color: #1a0f08; }
+  #tabs button.on { background: #45535b; color: var(--text); }
   #panel section { display: none; }
   #panel section.on { display: block; }
   #panel .note { margin: 0.6rem 0 0; font-size: 0.72rem; }
@@ -37,7 +44,28 @@
   #pause p { color: var(--muted); margin: 0.6rem 0 0; }
   #pause .buttons { justify-content: center; }
   #pause.on { display: grid; }
-  body.playing #panel, body.playing #hint { display: none; }
+  #angles { position: absolute; top: 1.25rem; right: 1.25rem; display: grid; gap: .35rem; padding: .5rem; background: var(--panel); border: 1px solid var(--line); border-radius: .75rem; }
+  #angles button { padding: .5rem .85rem; }
+  #angles button:not(.on) { background: transparent; border-color: transparent; }
+  #angles button:hover { border-color: var(--muted); }
+  #angles #compare { border-top: 1px solid var(--line); color: var(--accent); }
+  #split { position: absolute; top: 0; left: 50%; transform: translateX(-50%); height: 100%; aspect-ratio: 3/4; pointer-events: none; --share: 50%; }
+  #split img { height: 100%; clip-path: inset(0 calc(100% - var(--share)) 0 0); }
+  #split::after { content: ""; position: absolute; top: 0; height: 100%; left: var(--share); border-left: .1rem solid #fff9ec; }
+  #match { position: absolute; bottom: .7rem; left: 50%; transform: translateX(-50%); padding: .4rem .8rem; border-radius: .6rem; background: var(--panel); display: flex; align-items: center; gap: .55rem; white-space: nowrap; }
+  #wipe { width: min(23vw, 14rem); accent-color: var(--accent); }
+  #split, #match, #panel, #angles, #hint { transition: opacity .16s; }
+  #loading ~ :is(#panel,#angles,#hint), body.playing :is(#panel,#hint,#angles), body.comparing :is(#panel,#hint,#angles), body:not(.comparing) :is(#split,#match), body.clean :is(#panel,#angles) { display: none; }
+  body.clean #hint { opacity: .35; }
+  body.clean #hint:hover { opacity: 1; }
+  @media (max-width: 50rem) {
+    #panel { left: .5rem; top: .5rem; width: min(20rem, 75vw); max-height: 48vh; padding: .8rem; }
+    #angles { right: .5rem; top: .5rem; padding: .2rem; }
+    #angles button { padding: .35rem; }
+    #hint { bottom: .35rem; right: .35rem; }
+    #match { max-width: 90vw; justify-content: center; flex-wrap: wrap; }
+    #controls { width: 90vw; white-space: normal; }
+  }
   body.playing #controls { display: block; }
   #loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 1rem; pointer-events: none; }
 </style>
@@ -52,17 +80,17 @@
 <canvas id="view"></canvas>
 <div id="loading">Loading character…</div>
 <aside id="panel">
-  <h1>Jiggle Lab</h1>
-  <div class="buttons"><button id="play" class="on">▶ Play as Sigrid</button></div>
+  <h1><svg viewBox="0 0 24 36" aria-hidden="true"><path d="M12 1 22 17 12 35 2 17ZM12 1V35M5 12l14 10M5 24l14-12"/></svg>SIGRID <small>JIGGLE LAB</small></h1>
   <nav id="tabs"><button data-tab="motion">Motion</button><button data-tab="jiggle">Jiggle</button><button data-tab="face">Face</button><button data-tab="outfit">Outfit</button><button data-tab="view">View</button></nav>
   <section data-tab="motion">
     <h2>Animation</h2>
     <div class="chips" id="clips"></div>
     <div class="row"><span>Speed</span><input id="speed" type="range" min="0.1" max="2" step="0.05" value="1"><output for="speed"></output></div>
     <div class="row"><span>Time</span><input id="timeScale" type="range" min="0.05" max="1" step="0.05" value="1"><output for="timeScale"></output></div>
-    <h2>Kick it</h2>
+    <h2>Impulse</h2>
     <div class="buttons"><button id="hop">Hop</button><button id="slap">Slap</button><button id="shake">Shake</button><button id="freeze">Reset springs</button></div>
-    <p class="note">Click the body to poke it.</p>
+    <h2>Playback</h2>
+    <div class="buttons"><button id="hold">Pause</button><button id="slow">¼ speed</button><button id="rotate">Turntable</button><button id="physics" class="on" aria-pressed="true" title="Toggle secondary motion (J)">Physics</button></div>
   </section>
   <section data-tab="jiggle">
     <h2>Springs</h2>
@@ -104,8 +132,20 @@
     <div class="row"><label class="check"><input id="occlusion" type="checkbox" checked> AO</label><label class="check"><input id="depth" type="checkbox"> DOF</label><label class="check"><input id="faceted" type="checkbox"> Faceted</label></div>
     <div class="row"><label class="check"><input id="hair" type="checkbox" checked> Hair</label><label class="check"><input id="particles" type="checkbox"> Springs</label></div>
   </section>
+  <div class="buttons scene"><button class="on" id="studio">Studio</button><button id="fjord">Fjord</button><button id="play">Play as Sigrid</button></div>
 </aside>
-<div id="hint">drag: orbit · wheel: zoom · click: poke</div>
+<nav id="angles" aria-label="Quick views">
+  <button data-camera="Full">Full</button><button data-camera="Front">Front</button><button data-camera="Side">Side</button>
+  <button data-camera="Back">Back</button><button data-camera="Face">Face</button><button data-camera="Hips">Hips</button>
+  <button id="compare">Compare</button>
+</nav>
+<div id="split"><img alt="Original Sigrid artwork" id="art"></div>
+<div id="match">
+  <button data-view="q">¾ front</button><button data-view="side">Side</button><button data-view="bq">¾ back</button><button data-view="back">Back</button>
+  Reference <input id="wipe" aria-label="Reference share" type="range" min="0" max="100" value="50"> 3D
+  <button id="return">Done</button>
+</div>
+<button id="hint">Drag to orbit · Scroll to zoom · Click to poke · H to hide</button>
 <div id="controls">WASD move · Shift run · Ctrl/C crouch · Space jump · F punch · V/F5 camera · wheel zoom · Esc free mouse</div>
 <div id="pause"><div><h1>Paused</h1><div class="buttons"><button id="resume" class="on">Resume</button><button id="leave">Back to lab</button></div><p>Click the scene to capture the mouse again.</p></div></div>
 <script type="module">
@@ -120,13 +160,16 @@ import { BokehPass } from "three/addons/postprocessing/BokehPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { createWorld, HORIZON } from "./world.js";
 import { Player } from "./player.js";
+import { studioRig, referencePose } from "./studio.js";
+import { views } from "./views.js";
+import { createDynamics, patch, weld } from "./dynamics.js";
 
 const query = new URLSearchParams(location.search);
-const MODEL = query.get("model") || "../output/sigrid/sigrid.glb";
+const MODEL = query.get("model") || window.assets?.model || "../output/sigrid/sigrid.glb";
 const REGIONS = { breast: "Breasts", glute: "Glutes", thigh: "Thighs", hip: "Hips", belly: "Belly", arm: "Arms", calf: "Calves", braid: "Braid" };
 const CAMERAS = {
-  Full: ["pelvis", [0, -0.05, 0], [1.9, 0.45, 3.6], 35], Front: ["pelvis", [0, 0.05, 0], [0, 0.15, 3.4], 35],
-  Back: ["pelvis", [0, 0.05, 0], [0, 0.15, -3.4], 35], Side: ["pelvis", [0, 0.05, 0], [3.4, 0.15, 0.2], 35],
+  Full: ["pelvis", [0, 0, 0], [2.17, 0.35, 4.63], 24], Front: ["pelvis", [0, 0, 0], [0, 0.24, 5.1], 24],
+  Back: ["pelvis", [0, 0, 0], [0, 0.24, -5.1], 24], Side: ["pelvis", [0, 0, 0], [5.1, 0.24, 0.12], 24],
   Chest: ["spine_03", [0, 0, 0.05], [0.55, 0.1, 1.2], 35], Hips: ["pelvis", [0, -0.1, -0.05], [-0.9, 0.1, -1.3], 35],
   Profile: ["spine_03", [0, -0.05, 0.06], [1.05, 0.1, 0.24], 35], Face: ["head", [0, 0.05, 0.06], [0.3, 0.03, 0.8], 26],
 };
@@ -142,12 +185,18 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(HORIZON, 10, 70);
+const { rig: studio, backdrop, groundFeet } = studioRig();
+scene.onBeforeRender = () => {
+  scene.background = studio.visible && !scene.overrideMaterial ? backdrop : null;
+};
+const mist = new THREE.Fog(HORIZON, 10, 70);
 const world = createWorld();
-scene.add(world.group);
-scene.environment = new THREE.PMREMGenerator(renderer).fromScene(world.environment, 0.02).texture;
+const outdoor = new THREE.Group();
+outdoor.add(world.group);
+scene.add(studio, outdoor);
+const landscape = new THREE.PMREMGenerator(renderer).fromScene(world.environment, 0.02).texture;
 scene.environmentIntensity = 0.7;
-scene.add(new THREE.HemisphereLight(0xfff1dc, 0x6b5a3a, 0.7));
+outdoor.add(new THREE.HemisphereLight(0xfff1dc, 0x6b5a3a, 0.7));
 const key = new THREE.DirectionalLight(0xffe0c0, 3.2);
 key.position.set(-2.4, 3.0, 2.8);
 key.castShadow = true;
@@ -156,15 +205,15 @@ key.shadow.bias = -0.0004;
 key.shadow.normalBias = 0.02;
 key.shadow.radius = 5;
 Object.assign(key.shadow.camera, { left: -2.2, right: 2.2, top: 2.6, bottom: -0.6, near: 0.5, far: 12 });
-scene.add(key, key.target);
+outdoor.add(key, key.target);
 for (const [x, y, z, intensity] of [[2.2, 2.2, -2.0, 2.6], [-2.3, 1.9, -2.2, 1.6]]) {
   const rim = new THREE.DirectionalLight(0x9fc0ff, intensity);
   rim.position.set(x, y, z);
-  scene.add(rim);
+  outdoor.add(rim);
 }
 const fill = new THREE.DirectionalLight(0xffc9a0, 0.45);
 fill.position.set(1.8, 0.7, 2.6);
-scene.add(fill);
+outdoor.add(fill);
 
 let model, body, hair, mixer, current, flesh, hide, crown, face, player, eyes = [], contacts = [], springs = [];
 const camera = new THREE.PerspectiveCamera(35, 1, 0.02, 60);
@@ -178,13 +227,28 @@ composer.addPass(occlusion);
 const focus = new BokehPass(scene, camera, { focus: 4.0, aperture: 0.0025, maxblur: 0.006 });
 composer.addPass(focus);
 composer.addPass(new OutputPass());
-composer.addPass(new ShaderPass({
+const grade = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, contrast: { value: 0.45 }, saturation: { value: 1.12 } },
   vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
   fragmentShader: "uniform sampler2D tDiffuse; uniform float contrast; uniform float saturation; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); vec3 s = mix(c.rgb, c.rgb * c.rgb * (3.0 - 2.0 * c.rgb), contrast); float l = dot(s, vec3(0.2126, 0.7152, 0.0722)); gl_FragColor = vec4(mix(vec3(l), s, saturation), c.a); }",
-}));
+});
+composer.addPass(grade);
+
+function setStudio(on) {
+  studio.visible = on;
+  outdoor.visible = !on;
+  scene.fog = on ? null : mist;
+  scene.environment = on ? null : landscape;
+  renderer.toneMapping = on ? THREE.NoToneMapping : THREE.AgXToneMapping;
+  grade.enabled = !on;
+  occlusion.blendIntensity = on ? 0.45 : 0.85;
+  document.getElementById("studio").classList.toggle("on", on);
+  document.getElementById("fjord").classList.toggle("on", !on);
+}
+setStudio(true);
 
 function present() {
+  if (studio.visible) studio.rotation.y = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
   occlusion.enabled = settings.occlusion;
   focus.enabled = settings.depth;
   focus.uniforms.focus.value = camera.position.distanceTo(controls.target);
@@ -194,7 +258,8 @@ function present() {
 const blenderToThree = (v) => new THREE.Vector3(v[0], v[2], -v[1]);
 
 function eyeMaterial(map, iris) {
-  const material = new THREE.MeshPhysicalMaterial({ map, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.02 });
+  const material = new THREE.MeshPhysicalMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.26,
+    roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.02 });
   material.userData.dilation = { value: 1 };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { eyeCentre: { value: blenderToThree(iris.centre) }, eyeAxis: { value: blenderToThree(iris.axis).normalize() },
@@ -208,7 +273,7 @@ function eyeMaterial(map, iris) {
   return material;
 }
 
-const GAZE = { yaw: 30, pitch: 18, camera: 65, speed: 22, saccade: [0.35, 2.4], wander: [7, 4], blink: [2.2, 5.5], close: 0.06, open: 0.15 };
+const GAZE = { yaw: 30, pitch: 18, camera: 65, speed: 22, saccade: [0.35, 2.4], wander: [7, 4], blink: [2.2, 5.5], close: 0.06, shut: 0.045, open: 0.15 };
 const MOODS = ["joy", "anger", "sadness", "surprise", "doubt"];
 const MOOD_PRESETS = {
   Neutral: {}, Happy: { joy: 1 }, "Shy joy": { joy: 0.7, doubt: 0.75 }, Rage: { anger: 1, surprise: 0.15 }, Sad: { sadness: 0.9 },
@@ -225,6 +290,8 @@ class Face {
     this.clavicles = ["clavicle_l", "clavicle_r"].map((name) => model.getObjectByName(name));
     this.chest = model.getObjectByName("spine_03");
     this.bones = ["eye_l", "eye_r"].map((name) => model.getObjectByName(name));
+    this.eyeRest = this.bones.map(bone => bone.quaternion.clone());
+    this.convergence = 0;
     this.lids = eyes.map((eye) => {
       const side = eye.name.endsWith("L") ? "l" : "r";
       const upper = model.getObjectByName(`lid_upper_${side}`), lower = model.getObjectByName(`lid_lower_${side}`);
@@ -279,10 +346,10 @@ class Face {
     for (const name of MOODS) this.mood[name] += (settings.mood[name] - this.mood[name]) * (1 - Math.exp(-2.5 * dt));
     const m = this.mood;
     const inhale = this.breathe(dt);
-    const headQuat = this.head.getWorldQuaternion(new THREE.Quaternion());
-    const inverse = headQuat.clone().invert();
-    const eyesAt = this.bones[0].getWorldPosition(new THREE.Vector3()).add(this.bones[1].getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);
-    const toCamera = camera.position.clone().sub(eyesAt).applyQuaternion(inverse).normalize();
+    const eyesAt = this.bones[0].position.clone().lerp(this.bones[1].position, 0.5);
+    const toCamera = this.head.worldToLocal(camera.position.clone()).sub(eyesAt);
+    const distance = toCamera.length();
+    toCamera.normalize();
     const facing = settings.eyeContact && THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(toCamera.z, -1, 1))) < GAZE.camera;
     const nerves = 1 + 1.5 * m.anger + 1.2 * m.doubt + 0.6 * m.surprise;
     if (this.time > this.saccadeAt) {
@@ -291,24 +358,23 @@ class Face {
       if (Math.random() < 0.35 * m.doubt + 0.15 * m.sadness) this.averted = this.time + random([0.7, 1.8]);
     }
     const away = this.time < this.averted;
-    const aim = facing && !away ? toCamera.clone() : new THREE.Vector3(away ? 0.35 * Math.sign(this.wander.x || 1) : 0, -0.08 - 0.2 * m.sadness - (away ? 0.15 : 0), 1).normalize();
-    const jitter = facing && !away ? 0.35 : 1;
+    const contact = facing && !away;
+    const aim = contact ? toCamera : new THREE.Vector3(away ? 0.35 * Math.sign(this.wander.x || 1) : 0, -0.08 - 0.2 * m.sadness - (away ? 0.15 : 0), 1).normalize();
+    const jitter = contact ? 0.35 : 1;
     let yaw = THREE.MathUtils.radToDeg(Math.atan2(aim.x, aim.z)) + this.wander.x * jitter;
     let pitch = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(aim.y, -1, 1))) + this.wander.y * jitter;
     yaw = THREE.MathUtils.clamp(yaw, -GAZE.yaw, GAZE.yaw);
     pitch = THREE.MathUtils.clamp(pitch, -GAZE.pitch, GAZE.pitch);
     const target = new THREE.Vector3(Math.sin(THREE.MathUtils.degToRad(yaw)) * Math.cos(THREE.MathUtils.degToRad(pitch)), Math.sin(THREE.MathUtils.degToRad(pitch)),
       Math.cos(THREE.MathUtils.degToRad(yaw)) * Math.cos(THREE.MathUtils.degToRad(pitch)));
-    this.direction.lerp(target, 1 - Math.exp(-GAZE.speed * dt)).normalize();
-    const world = this.direction.clone().applyQuaternion(headQuat);
-    for (const bone of this.bones) {
-      const parentQuat = bone.parent.getWorldQuaternion(new THREE.Quaternion());
-      bone.quaternion.set(0, 0, 0, 1);
-      bone.updateMatrixWorld(true);
-      const rest = bone.getWorldQuaternion(new THREE.Quaternion());
+    const settle = 1 - Math.exp(-GAZE.speed * dt);
+    this.direction.lerp(target, settle).normalize();
+    this.convergence = THREE.MathUtils.lerp(this.convergence, contact ? 1 / Math.max(distance, 0.3) : 0, settle);
+    for (const [i, bone] of this.bones.entries()) {
+      const rest = this.eyeRest[i];
       const forward = new THREE.Vector3(0, 1, 0).applyQuaternion(rest);
-      const turned = new THREE.Quaternion().setFromUnitVectors(forward, world).multiply(rest);
-      bone.quaternion.copy(parentQuat.invert().multiply(turned));
+      const gaze = eyesAt.clone().sub(bone.position).multiplyScalar(this.convergence).add(this.direction).normalize();
+      bone.quaternion.setFromUnitVectors(forward, gaze).multiply(rest);
       bone.updateMatrixWorld(true);
     }
     const pace = 1 + 0.5 * m.sadness;
@@ -316,8 +382,8 @@ class Face {
     let blink = 0;
     if (this.blinkStart >= 0) {
       const t = this.time - this.blinkStart, close = GAZE.close * pace, open = GAZE.open * pace;
-      blink = t < close ? t / close : Math.max(0, 1 - (t - close) / open);
-      if (t > close + open) {
+      blink = t < close ? t / close : THREE.MathUtils.clamp(1 - (t - close - GAZE.shut) / open, 0, 1);
+      if (t > close + GAZE.shut + open) {
         this.blinkStart = -1;
         const interval = random(GAZE.blink) * (1 + 0.8 * m.anger) / (1 + 1.2 * m.doubt);
         this.blinkAt = this.time + (Math.random() < 0.15 + 0.2 * m.doubt ? 0.25 : interval);
@@ -338,7 +404,8 @@ class Face {
       }
     }
     const flicker = Math.max(0, wave(this.time * 3.1, 1.3)) * m.doubt;
-    const lid = THREE.MathUtils.clamp(blink + 0.22 * m.sadness + 0.2 * Math.max(0, -pitch / GAZE.pitch) - 0.12 * Math.max(0, pitch / GAZE.pitch) - 0.08 * m.surprise, -0.15, 1);
+    const restLid = THREE.MathUtils.clamp(0.22 * m.sadness + 0.2 * Math.max(0, -pitch / GAZE.pitch) - 0.12 * Math.max(0, pitch / GAZE.pitch) - 0.08 * m.surprise, -0.15, 1);
+    const lid = THREE.MathUtils.lerp(restLid, 1, blink);
     const lateral = this.bones[0].getWorldPosition(new THREE.Vector3()).sub(this.bones[1].getWorldPosition(new THREE.Vector3())).normalize();
     for (const { upper, lower, rest, angles } of this.lids) {
       upper.quaternion.copy(rest[0]);
@@ -369,7 +436,7 @@ class Face {
 }
 
 function skinMaterial(map) {
-  const material = new THREE.MeshPhysicalMaterial({ map, roughness: 0.6, specularIntensity: 0.45, sheen: 0.35, sheenRoughness: 0.65,
+  const material = new THREE.MeshPhysicalMaterial({ map, roughness: 0.8, specularIntensity: 0.22, sheen: 0.08, sheenRoughness: 0.72,
     sheenColor: new THREE.Color(0xffb08f) });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.scatter = { get value() { return settings.scatter; } };
@@ -386,9 +453,11 @@ controls.enableDamping = true;
 controls.autoRotateSpeed = 1.2;
 
 function setCamera(name) {
+  for (const button of document.querySelectorAll("[data-camera]")) button.classList.toggle("on", button.dataset.camera === name);
   const [bone, shift, offset, fov] = CAMERAS[name];
   const anchor = model ? new THREE.Vector3().setFromMatrixPosition(model.getObjectByName(bone).matrixWorld) : new THREE.Vector3(0, 0.95, 0);
   controls.target.copy(anchor).add(new THREE.Vector3(...shift));
+  if (["Full", "Front", "Side", "Back"].includes(name)) controls.target.set(0, 0.94, 0);
   camera.position.copy(controls.target).add(new THREE.Vector3(...offset));
   camera.fov = fov;
   camera.updateProjectionMatrix();
@@ -406,496 +475,11 @@ function resize() {
 addEventListener("resize", resize);
 resize();
 
-const GRAVITY = new THREE.Vector3(0, -9.81, 0);
-const STRAND_RADIUS = 0.024;
-const collision = { head: new THREE.Vector3(), axis: new THREE.Vector3(), offset: new THREE.Vector3(), point: new THREE.Vector3() };
-let colliders = [];
-const COUPLING = [["breast_l", "breast_r", 0.18], ["glute_l", "glute_r", 0.15], ["belly", "breast_l", 0.06], ["belly", "breast_r", 0.06],
-                  ...["l", "r"].flatMap((s) => [[`thigh_front_${s}`, `thigh_back_${s}`, 0.2], [`thigh_front_${s}`, `thigh_inner_${s}`, 0.15],
-                                               [`hip_${s}`, `glute_${s}`, 0.12], ["belly", `hip_${s}`, 0.1],
-                                               [`thigh_outer_${s}`, `thigh_front_${s}`, 0.15], [`thigh_outer_${s}`, `thigh_back_${s}`, 0.15]])];
-const STEP = 1 / 240;
-const scratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), s: new THREE.Vector3(), m: new THREE.Matrix4() };
-
-const MAX_ACCELERATION = 60;
-const NORMAL_STIFFNESS = 10;
-const NORMAL_DAMPING = Math.sqrt(NORMAL_STIFFNESS) - 1;
-const GLUTE_VERTICAL_INERTIA = 0.3;
-const TELEPORT_DISTANCE = 0.75;
-
-function saturate(vector, limit) {
-  const length = vector.length();
-  if (length > 1e-9) vector.multiplyScalar((limit * Math.tanh(length / limit)) / length);
-  return vector;
-}
-
-function capsuleGap(shape, point, away) {
-  const head = collision.head.setFromMatrixPosition(shape.bone.matrixWorld);
-  const axis = collision.axis.set(0, shape.length, 0).applyMatrix4(shape.bone.matrixWorld).sub(head);
-  const t = THREE.MathUtils.clamp(away.copy(point).sub(head).dot(axis) / axis.lengthSq(), 0, 1);
-  return away.copy(point).sub(head).addScaledVector(axis, -t).length() - shape.radius - STRAND_RADIUS;
-}
-
-class Spring {
-  constructor(bone, params) {
-    this.bone = bone;
-    this.params = params;
-    this.region = Object.keys(REGIONS).find((r) => bone.name.startsWith(r));
-    this.stages = ["breast", "glute", "belly"].includes(this.region) && !bone.name.includes("tip") ? 2 : 1;
-    this.leaf = !bone.children.some((c) => c.isBone);
-    this.restPosition = bone.position.clone();
-    this.restQuaternion = bone.quaternion.clone();
-    this.restScale = bone.scale.clone();
-    this.tail = new THREE.Vector3(0, params.length, 0);
-    this.head = new THREE.Vector3();
-    this.goal = new THREE.Vector3();
-    this.normal = new THREE.Vector3();
-    this.inertia = new THREE.Vector3(1, this.region === "glute" ? GLUTE_VERTICAL_INERTIA : 1, 1).multiplyScalar(params.inertia);
-    this.worldQuaternion = new THREE.Quaternion();
-    this.bindInverse = new THREE.Quaternion();
-    this.offset = new THREE.Vector3();
-    this.velocity = new THREE.Vector3();
-    this.lagOffset = new THREE.Vector3();
-    this.lagVelocity = new THREE.Vector3();
-    this.display = new THREE.Vector3();
-    this.shown = new THREE.Vector3();
-    this.acceleration = new THREE.Vector3();
-    this.previousGoal = new THREE.Vector3();
-    this.goalVelocity = new THREE.Vector3();
-    this.goalAcceleration = new THREE.Vector3();
-    this.coupled = [];
-    this.obstacles = [];
-    this.leader = null;
-    this.marker = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffb070, depthTest: false }));
-    this.marker.renderOrder = 10;
-    this.marker.visible = false;
-    scene.add(this.marker);
-  }
-
-  get reach() {
-    return this.params.length * Math.tan(THREE.MathUtils.degToRad(this.params.limit));
-  }
-
-  capture() {
-    this.bone.matrixWorld.decompose(scratch.a, this.bindInverse, scratch.s);
-    this.bindInverse.invert();
-  }
-
-  aim() {
-    const bone = this.bone;
-    bone.position.copy(this.restPosition);
-    bone.quaternion.copy(this.restQuaternion);
-    bone.scale.copy(this.restScale);
-    bone.updateMatrixWorld(true);
-    this.head.setFromMatrixPosition(bone.matrixWorld);
-    this.goal.copy(this.tail).applyMatrix4(bone.matrixWorld);
-    this.normal.copy(this.goal).sub(this.head).normalize();
-    bone.matrixWorld.decompose(scratch.a, this.worldQuaternion, scratch.s);
-  }
-
-  track(dt) {
-    if (this.goal.distanceTo(this.previousGoal) > TELEPORT_DISTANCE) {
-      this.reset();
-    } else if (dt > 0) {
-      const velocity = scratch.a.copy(this.goal).sub(this.previousGoal).divideScalar(dt);
-      const raw = scratch.b.copy(velocity).sub(this.goalVelocity).divideScalar(dt).clampLength(0, MAX_ACCELERATION);
-      this.goalAcceleration.lerp(raw, 1 - Math.exp(-dt / 0.03));
-      this.goalVelocity.copy(velocity);
-    }
-    this.previousGoal.copy(this.goal);
-  }
-
-  reset() {
-    this.aim();
-    for (const v of [this.offset, this.velocity, this.lagOffset, this.lagVelocity, this.goalVelocity, this.goalAcceleration]) v.set(0, 0, 0);
-    this.previousGoal.copy(this.goal);
-  }
-
-  force() {
-    const p = this.params;
-    this.omega = 2 * Math.PI * p.frequency / settings.softness;
-    this.zeta = p.damping / settings.bounce;
-    const k = this.omega * this.omega;
-    const drift = scratch.b.copy(GRAVITY).applyQuaternion(this.bindInverse).applyQuaternion(this.worldQuaternion);
-    const damping = 2 * this.zeta * this.omega;
-    this.acceleration.copy(this.offset).multiplyScalar(-k).addScaledVector(this.normal, -k * (NORMAL_STIFFNESS - 1) * this.offset.dot(this.normal))
-      .addScaledVector(this.velocity, -damping).addScaledVector(this.normal, -damping * NORMAL_DAMPING * this.velocity.dot(this.normal))
-      .sub(scratch.a.copy(this.goalAcceleration).multiply(this.inertia)).addScaledVector(GRAVITY, p.gravity * settings.gravity).addScaledVector(drift, -p.gravity);
-    const excess = this.offset.length() - this.reach * Math.max(settings.strength, 1);
-    if (excess > 0) this.acceleration.addScaledVector(this.offset, -40 * k * excess / this.offset.length()).addScaledVector(this.velocity, -4 * this.omega);
-    for (const [other, strength] of this.coupled) this.acceleration.addScaledVector(scratch.a.copy(other.offset).sub(this.offset), strength * k);
-  }
-
-  integrate(h) {
-    this.velocity.addScaledVector(this.acceleration, h);
-    this.offset.addScaledVector(this.velocity, h);
-    if (this.obstacles.length) this.collide(this.offset, this.velocity);
-    if (this.stages === 2) {
-      const fast = this.omega * 2.0;
-      const pull = scratch.a.copy(this.offset).sub(this.lagOffset).multiplyScalar(fast * fast).addScaledVector(this.lagVelocity, -2 * 0.7 * fast);
-      this.lagVelocity.addScaledVector(pull, h);
-      this.lagOffset.addScaledVector(this.lagVelocity, h);
-    } else {
-      this.lagOffset.copy(this.offset);
-    }
-  }
-
-  collide(offset, velocity) {
-    const point = collision.point.copy(this.goal).add(offset);
-    for (const shape of this.obstacles) {
-      const away = collision.offset;
-      const gap = capsuleGap(shape, point, away);
-      const distance = away.length();
-      if (gap >= 0 || distance < 1e-6) continue;
-      away.divideScalar(distance);
-      const push = Math.min(-gap, 0.004);
-      offset.addScaledVector(away, push);
-      point.addScaledVector(away, push);
-      const inward = velocity.dot(away);
-      if (inward < 0) velocity.addScaledVector(away, -inward);
-    }
-  }
-
-  kick(velocity) {
-    this.velocity.add(velocity);
-    this.lagVelocity.add(velocity);
-  }
-
-  apply() {
-    const p = this.params, bone = this.bone;
-    const amount = settings.regions[this.region] ? settings.strength : 0;
-    if (this.leader) this.display.copy(this.leader.display);
-    else saturate(this.display.copy(this.lagOffset).multiplyScalar(amount), this.reach * Math.max(amount, 1));
-    this.shown.copy(this.goal).add(this.display);
-    const rest = scratch.a.copy(this.goal).sub(this.head).normalize();
-    const reach = scratch.b.copy(this.shown).sub(this.head);
-    const length = reach.length();
-    const swing = scratch.q.setFromUnitVectors(rest, reach.divideScalar(length));
-    const parent = bone.parent;
-    parent.matrixWorld.decompose(scratch.c, scratch.q2, scratch.s);
-    bone.quaternion.copy(scratch.q2.invert().multiply(swing.multiply(this.worldQuaternion)));
-    bone.position.copy(parent.worldToLocal(scratch.c.copy(this.display).multiplyScalar(p.translate).add(this.head)));
-    if (this.leaf) {
-      const stretch = 1 + p.squash * Math.tanh((length / p.length - 1) / Math.max(p.squash, 1e-3));
-      bone.scale.set(this.restScale.x / Math.sqrt(stretch), this.restScale.y * stretch, this.restScale.z / Math.sqrt(stretch));
-    }
-    bone.updateMatrixWorld(true);
-    this.marker.position.copy(this.shown);
-  }
-}
+const scratch = { a: new THREE.Vector3() };
 
 const GARMENTS = ["Breastband", "Panties", "Top", "Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers", "Helmet", "Axe"];
 const OUTFITS = { Nude: [], Underwear: ["Breastband", "Panties"], Bikini: ["Top", "Bottom"], Dressed: ["Top", "Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers", "Axe"],
                   Warrior: ["Top", "Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers", "Axe", "Helmet"] };
-function weld(position) {
-  const keys = new Map(), master = new Int32Array(position.count);
-  for (let i = 0; i < position.count; i++) {
-    const key = `${position.getX(i).toFixed(5)},${position.getY(i).toFixed(5)},${position.getZ(i).toFixed(5)}`;
-    if (!keys.has(key)) keys.set(key, i);
-    master[i] = keys.get(key);
-  }
-  return master;
-}
-
-const PUSHERS = [...["l", "r"].flatMap((s) => [[`thigh_${s}`, 0.3, 1.0], [`calf_${s}`, 0.0, 0.9], [`upperarm_${s}`, 0.3, 1.0], [`lowerarm_${s}`, 0.0, 1.0]])];
-const PUSH_MARGIN = 0.012;
-
-function patch(material, key, change) {
-  const base = material.onBeforeCompile, cacheKey = material.customProgramCacheKey.bind(material);
-  material.onBeforeCompile = (shader, renderer) => {
-    base.call(material, shader, renderer);
-    change(shader);
-  };
-  material.customProgramCacheKey = () => `${cacheKey()}|${key}`;
-  material.needsUpdate = true;
-}
-
-function deformable(material) {
-  if (material.userData.deformable) return;
-  material.userData.deformable = true;
-  patch(material, "deform", (shader) => {
-    shader.vertexShader = "attribute vec3 deform;\n" + shader.vertexShader.replace("#include <morphtarget_vertex>", "#include <morphtarget_vertex>\ntransformed += deform;");
-  });
-}
-
-class Deformer {
-  constructor(mesh, select, contact) {
-    this.mesh = mesh;
-    const geometry = mesh.geometry, position = geometry.attributes.position;
-    const skinIndex = geometry.attributes.skinIndex, skinWeight = geometry.attributes.skinWeight;
-    const master = weld(position);
-    const active = [];
-    for (let i = 0; i < position.count; i++) if (master[i] === i && select(i)) active.push(i);
-    this.active = Int32Array.from(active);
-    this.slot = new Int32Array(position.count).fill(-1);
-    this.active.forEach((v, n) => (this.slot[v] = n));
-    this.master = master;
-    const n = this.active.length;
-    this.bind = Float32Array.from([...this.active].flatMap((v) => [position.getX(v), position.getY(v), position.getZ(v)]));
-    this.bones = Uint16Array.from([...this.active].flatMap((v) => [0, 1, 2, 3].map((k) => skinIndex.getComponent(v, k))));
-    this.weights = Float32Array.from([...this.active].flatMap((v) => [0, 1, 2, 3].map((k) => skinWeight.getComponent(v, k))));
-    this.skinned = new Float32Array(n * 3);
-    this.linear = new Float32Array(n * 9);
-    this.contact = new Float32Array(n * 3);
-    this.copies = Array.from({ length: n }, () => []);
-    for (let i = 0; i < position.count; i++) if (this.slot[master[i]] >= 0) this.copies[this.slot[master[i]]].push(i);
-    this.morph = new THREE.Float32BufferAttribute(new Float32Array(position.count * 3), 3);
-    this.morph.setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute("deform", this.morph);
-    deformable(mesh.material);
-    const bones = mesh.skeleton.bones;
-    const family = (root) => new Set(bones.map((b, i) => { for (let o = b; o; o = o.parent) if (o === root) return i; return -1; }).filter((i) => i >= 0));
-    const limbs = new Set(PUSHERS.flatMap(([name]) => [...family(colliders.find((c) => c.bone.name === name).bone)]));
-    const share = (v, members) => {
-      let w = 0;
-      for (let k = 0; k < 4; k++) if (members.has(this.bones[4 * v + k])) w += this.weights[4 * v + k];
-      return w;
-    };
-    this.pushers = PUSHERS.map(([name, from, scale]) => {
-      const collider = colliders.find((c) => c.bone.name === name);
-      const members = family(collider.bone);
-      const exempt = Uint8Array.from({ length: n }, (_, v) => (share(v, contact.torso ? limbs : members) > 0.3 ? 1 : 0));
-      return { collider, from, radius: collider.radius * scale * contact.scale + contact.margin, exempt, head: new THREE.Vector3(), axis: new THREE.Vector3() };
-    });
-  }
-
-  skin() {
-    const m = this.mesh.skeleton.boneMatrices, bind = this.bind, bones = this.bones, w = this.weights, out = this.skinned, linear = this.linear;
-    for (let n = 0, count = this.active.length; n < count; n++) {
-      const x = bind[3 * n], y = bind[3 * n + 1], z = bind[3 * n + 2];
-      let a0 = 0, a1 = 0, a2 = 0, a4 = 0, a5 = 0, a6 = 0, a8 = 0, a9 = 0, a10 = 0, t0 = 0, t1 = 0, t2 = 0;
-      for (let k = 0; k < 4; k++) {
-        const weight = w[4 * n + k];
-        if (weight === 0) continue;
-        const o = bones[4 * n + k] * 16;
-        a0 += weight * m[o]; a1 += weight * m[o + 1]; a2 += weight * m[o + 2];
-        a4 += weight * m[o + 4]; a5 += weight * m[o + 5]; a6 += weight * m[o + 6];
-        a8 += weight * m[o + 8]; a9 += weight * m[o + 9]; a10 += weight * m[o + 10];
-        t0 += weight * m[o + 12]; t1 += weight * m[o + 13]; t2 += weight * m[o + 14];
-      }
-      out[3 * n] = a0 * x + a4 * y + a8 * z + t0;
-      out[3 * n + 1] = a1 * x + a5 * y + a9 * z + t1;
-      out[3 * n + 2] = a2 * x + a6 * y + a10 * z + t2;
-      linear.set([a0, a1, a2, a4, a5, a6, a8, a9, a10], 9 * n);
-    }
-  }
-
-  push() {
-    const toLocal = scratch.m.copy(this.mesh.matrixWorld).invert();
-    for (const pusher of this.pushers) {
-      const bone = pusher.collider.bone;
-      pusher.head.setFromMatrixPosition(bone.matrixWorld).applyMatrix4(toLocal);
-      pusher.axis.set(0, pusher.collider.length, 0).applyMatrix4(bone.matrixWorld).applyMatrix4(toLocal).sub(pusher.head);
-    }
-    const p = this.skinned, out = this.contact;
-    out.fill(0);
-    for (const pusher of this.pushers) {
-      const hx = pusher.head.x, hy = pusher.head.y, hz = pusher.head.z, ax = pusher.axis.x, ay = pusher.axis.y, az = pusher.axis.z;
-      const inv = 1 / (ax * ax + ay * ay + az * az), r = pusher.radius, exempt = pusher.exempt;
-      for (let n = 0, count = this.active.length; n < count; n++) {
-        if (exempt[n]) continue;
-        const px = p[3 * n] + out[3 * n] - hx, py = p[3 * n + 1] + out[3 * n + 1] - hy, pz = p[3 * n + 2] + out[3 * n + 2] - hz;
-        const t = Math.min(1, Math.max(pusher.from, (px * ax + py * ay + pz * az) * inv));
-        const dx = px - ax * t, dy = py - ay * t, dz = pz - az * t;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 >= r * r || d2 < 1e-12) continue;
-        const d = Math.sqrt(d2), s = (r - d) / d;
-        out[3 * n] += dx * s; out[3 * n + 1] += dy * s; out[3 * n + 2] += dz * s;
-      }
-    }
-  }
-
-  write(offset) {
-    const linear = this.linear, morph = this.morph.array;
-    for (let n = 0, count = this.active.length; n < count; n++) {
-      const dx = offset[3 * n], dy = offset[3 * n + 1], dz = offset[3 * n + 2];
-      const o = 9 * n;
-      const a0 = linear[o], b = linear[o + 1], c = linear[o + 2], e = linear[o + 3], f = linear[o + 4], g = linear[o + 5], i = linear[o + 6], j = linear[o + 7], k = linear[o + 8];
-      const det = a0 * (f * k - g * j) - e * (b * k - c * j) + i * (b * g - c * f);
-      const r = det !== 0 ? 1 / det : 0;
-      const bx = ((f * k - g * j) * dx + (i * g - e * k) * dy + (e * j - i * f) * dz) * r;
-      const by = ((c * j - b * k) * dx + (a0 * k - i * c) * dy + (i * b - a0 * j) * dz) * r;
-      const bz = ((b * g - c * f) * dx + (e * c - a0 * g) * dy + (a0 * f - e * b) * dz) * r;
-      for (const copy of this.copies[n]) { morph[3 * copy] = bx; morph[3 * copy + 1] = by; morph[3 * copy + 2] = bz; }
-    }
-    this.morph.needsUpdate = true;
-  }
-}
-
-class Contact extends Deformer {
-  constructor(mesh) {
-    super(mesh, () => true, { torso: false, scale: 1, margin: PUSH_MARGIN });
-  }
-
-  update() {
-    if (!this.mesh.visible) return;
-    this.mesh.skeleton.update();
-    this.skin();
-    this.push();
-    this.write(this.contact);
-  }
-}
-
-const TENDON = { radius: 0.011, depth: 0.0045, rest: 0.25, turn: 0.8, flex: 0.5 };
-
-function tendons(mesh) {
-  const bones = mesh.skeleton.bones, bind = (name) => new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[bones.findIndex((b) => b.name === name)].clone().invert());
-  const skull = bind("head"), sternum = bind("clavicle_l").add(bind("clavicle_r")).multiplyScalar(0.5);
-  const position = mesh.geometry.attributes.position, normal = mesh.geometry.attributes.normal;
-  return [1, -1].map((side) => {
-    const top = skull.clone().add(new THREE.Vector3(0.045 * side, -0.005, -0.012)), bottom = sternum.clone().add(new THREE.Vector3(0.016 * side, 0.0, 0.03));
-    const axis = bottom.clone().sub(top), outward = new THREE.Vector3(side, 0, 1).normalize(), p = new THREE.Vector3(), n = new THREE.Vector3();
-    return Float32Array.from({ length: position.count }, (_, i) => {
-      p.fromBufferAttribute(position, i).sub(top);
-      const t = THREE.MathUtils.clamp(p.dot(axis) / axis.lengthSq(), 0, 1);
-      const distance = p.addScaledVector(axis, -t).length();
-      const facing = n.fromBufferAttribute(normal, i).dot(outward);
-      return facing > 0 ? Math.exp(-((distance / TENDON.radius) ** 2)) * Math.sin(Math.PI * t) ** 0.5 * facing : 0;
-    });
-  });
-}
-
-class Flesh extends Deformer {
-  constructor(mesh, jiggleBones) {
-    const geometry = mesh.geometry;
-    const skinIndex = geometry.attributes.skinIndex, skinWeight = geometry.attributes.skinWeight;
-    const soft = new Set(mesh.skeleton.bones.map((b, i) => (jiggleBones.has(b.name) ? i : -1)).filter((i) => i >= 0));
-    const softness = new Float32Array(geometry.attributes.position.count);
-    for (let i = 0; i < softness.length; i++) {
-      let s = 0;
-      for (let k = 0; k < 4; k++) if (soft.has(skinIndex.getComponent(i, k))) s += skinWeight.getComponent(i, k);
-      softness[i] = Math.min(1, s * 1.6);
-    }
-    const neck = tendons(mesh);
-    super(mesh, (i) => softness[i] > 0.02 || neck[0][i] > 0.02 || neck[1][i] > 0.02, { torso: true, scale: 0.85, margin: 0 });
-    this.neck = neck.map((mask) => Float32Array.from(this.active, (v) => mask[v]));
-    this.normals = Float32Array.from([...this.active].flatMap((v) => [0, 1, 2].map((k) => geometry.attributes.normal.array[3 * v + k])));
-    this.chest = mesh.skeleton.bones.find((b) => b.name === "spine_03");
-    this.head = mesh.skeleton.bones.find((b) => b.name === "head");
-    const master = this.master, slot = this.slot;
-    const links = Array.from(this.active, () => new Set());
-    const index = geometry.index.array;
-    for (let t = 0; t < index.length; t += 3) {
-      for (let e = 0; e < 3; e++) {
-        const a = slot[master[index[t + e]]], b = slot[master[index[t + ((e + 1) % 3)]]];
-        if (a >= 0 && b >= 0 && a !== b) { links[a].add(b); links[b].add(a); }
-      }
-    }
-    this.start = new Int32Array(this.active.length + 1);
-    this.active.forEach((_, n) => (this.start[n + 1] = this.start[n] + links[n].size));
-    this.neighbors = new Int32Array(this.start[this.active.length]);
-    links.forEach((set, n) => this.neighbors.set([...set], this.start[n]));
-    const n = this.active.length;
-    this.softness = Float32Array.from(this.active, (v) => softness[v]);
-    this.previous = new Float32Array(n * 3);
-    this.motion = new Float32Array(n * 3);
-    this.accel = new Float32Array(n * 3);
-    this.velocity = new Float32Array(n * 3);
-    this.offset = new Float32Array(n * 3);
-    this.shown = new Float32Array(n * 3);
-    this.covered = new Int32Array(n);
-    this.masks = new Map();
-  }
-
-  reset() {
-    this.mesh.skeleton.update();
-    this.skin();
-    this.previous.set(this.skinned);
-    this.motion.fill(0);
-    this.accel.fill(0);
-    this.offset.fill(0);
-    this.velocity.fill(0);
-  }
-
-  cover(meshes, on) {
-    for (const mesh of meshes) {
-      const mask = this.masks.get(mesh) || this.measure(mesh);
-      for (let n = 0; n < mask.length; n++) if (mask[n]) this.covered[n] += on ? 1 : -1;
-    }
-  }
-
-  measure(mesh) {
-    const position = mesh.geometry.attributes.position, cell = 0.02, grid = new Map();
-    for (let i = 0; i < position.count; i++) {
-      const key = `${Math.floor(position.getX(i) / cell)},${Math.floor(position.getY(i) / cell)},${Math.floor(position.getZ(i) / cell)}`;
-      (grid.get(key) || grid.set(key, []).get(key)).push(i);
-    }
-    const mask = new Uint8Array(this.active.length);
-    for (let n = 0; n < this.active.length; n++) {
-      const x = this.bind[3 * n], y = this.bind[3 * n + 1], z = this.bind[3 * n + 2];
-      const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
-      search: for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
-        for (const i of grid.get(`${cx + dx},${cy + dy},${cz + dz}`) || []) {
-          if (Math.hypot(position.getX(i) - x, position.getY(i) - y, position.getZ(i) - z) < 0.025) { mask[n] = 1; break search; }
-        }
-      }
-    }
-    this.masks.set(mesh, mask);
-    return mask;
-  }
-
-  poke(point, direction, strength) {
-    const local = this.mesh.worldToLocal(point.clone());
-    const push = direction.clone().transformDirection(this.mesh.matrixWorld.clone().invert());
-    for (let n = 0, count = this.active.length; n < count; n++) {
-      const dx = this.skinned[3 * n] - local.x, dy = this.skinned[3 * n + 1] - local.y, dz = this.skinned[3 * n + 2] - local.z;
-      const falloff = Math.exp(-(dx * dx + dy * dy + dz * dz) / (0.06 * 0.06)) * strength;
-      this.velocity[3 * n] += push.x * falloff; this.velocity[3 * n + 1] += push.y * falloff; this.velocity[3 * n + 2] += push.z * falloff;
-    }
-  }
-
-  step(h) {
-    const count = this.active.length, d = this.offset, v = this.velocity, soft = this.softness, start = this.start, nb = this.neighbors, a = this.accel;
-    const frequency = settings.fleshFrequency / settings.softness, zeta = 0.22 / settings.bounce, couple = settings.fleshCoupling;
-    for (let n = 0; n < count; n++) {
-      const omega = 2 * Math.PI * frequency * (1.35 - 0.45 * soft[n]);
-      const k = omega * omega, c = 2 * zeta * omega;
-      let sx = 0, sy = 0, sz = 0;
-      const from = start[n], to = start[n + 1];
-      for (let e = from; e < to; e++) { const j = 3 * nb[e]; sx += d[j]; sy += d[j + 1]; sz += d[j + 2]; }
-      const inv = to > from ? 1 / (to - from) : 0;
-      const spread = [sx * inv - d[3 * n], sy * inv - d[3 * n + 1], sz * inv - d[3 * n + 2]];
-      for (let axis = 0; axis < 3; axis++) {
-        const i = 3 * n + axis;
-        v[i] += (-k * d[i] + couple * k * spread[axis] - c * v[i] - 0.5 * a[i]) * h;
-        d[i] += v[i] * h;
-      }
-    }
-  }
-
-  update(dt, steps, h) {
-    this.mesh.skeleton.update();
-    this.skin();
-    const p = this.skinned, previous = this.previous, motion = this.motion, a = this.accel;
-    if (dt > 0) {
-      for (let i = 0; i < p.length; i++) {
-        const velocity = (p[i] - previous[i]) / dt;
-        a[i] = Math.max(-MAX_ACCELERATION, Math.min(MAX_ACCELERATION, (velocity - motion[i]) / dt));
-        motion[i] = velocity;
-      }
-    }
-    previous.set(p);
-    for (let s = 0; s < steps; s++) this.step(h);
-    this.push();
-    const relative = scratch.q.copy(this.chest.getWorldQuaternion(scratch.q2)).invert().multiply(this.head.getWorldQuaternion(new THREE.Quaternion()));
-    const forward = scratch.a.set(0, 0, 1).applyQuaternion(relative);
-    const yaw = Math.atan2(forward.x, forward.z), flex = Math.max(0, -Math.asin(THREE.MathUtils.clamp(forward.y, -1, 1)));
-    const effort = TENDON.rest + 0.5 * Math.min(1, flex / TENDON.flex);
-    const tension = [effort + Math.min(1, Math.max(0, -yaw) / TENDON.turn), effort + Math.min(1, Math.max(0, yaw) / TENDON.turn)];
-    const linear = this.linear, normals = this.normals;
-    const d = this.offset, soft = this.softness, shown = this.shown, contact = this.contact, limit = 0.012;
-    for (let n = 0, count = this.active.length; n < count; n++) {
-      const length = Math.hypot(d[3 * n], d[3 * n + 1], d[3 * n + 2]);
-      const scale = (this.covered[n] ? 0 : settings.flesh * settings.strength * soft[n]) * (length > 1e-9 ? (limit * Math.tanh(length / limit)) / length : 0);
-      const bulge = TENDON.depth * (tension[0] * this.neck[0][n] + tension[1] * this.neck[1][n]);
-      const nx = normals[3 * n], ny = normals[3 * n + 1], nz = normals[3 * n + 2], o = 9 * n;
-      const wx = linear[o] * nx + linear[o + 3] * ny + linear[o + 6] * nz, wy = linear[o + 1] * nx + linear[o + 4] * ny + linear[o + 7] * nz, wz = linear[o + 2] * nx + linear[o + 5] * ny + linear[o + 8] * nz;
-      const bend = [wx, wy, wz];
-      for (let axis = 0; axis < 3; axis++) shown[3 * n + axis] = d[3 * n + axis] * scale + contact[3 * n + axis] + bulge * bend[axis];
-    }
-    this.write(shown);
-  }
-}
 
 
 const TUCK = 0.4;
@@ -1004,9 +588,30 @@ class Hide {
 const garments = {};
 const actions = {};
 const clock = new THREE.Clock();
-let pending = 0, elapsed = 0, playing = false;
+let updateDynamics, elapsed = 0, playing = false;
+let held = false, comparison = null, bindPose, labStudio;
+
+function snapshotPose() {
+  const transforms = body.skeleton.bones.map(bone => [bone, bone.position.clone(), bone.quaternion.clone(), bone.scale.clone()]);
+  const expressions = [body, hair].map(mesh => [mesh, mesh.morphTargetInfluences.slice()]);
+  return () => {
+    for (const [bone, position, rotation, scale] of transforms) {
+      bone.position.copy(position);
+      bone.quaternion.copy(rotation);
+      bone.scale.copy(scale);
+    }
+    for (const [mesh, weights] of expressions) mesh.morphTargetInfluences.splice(0, weights.length, ...weights);
+    model.updateMatrixWorld(true);
+  };
+}
+
+function hold(on) {
+  held = on;
+  document.getElementById("hold").textContent = on ? "Resume" : "Pause";
+}
 
 function play(name) {
+  hold(false);
   const next = actions[name];
   if (current && current !== next) next.reset().crossFadeFrom(current, 0.35, false).play();
   else next.reset().play();
@@ -1035,32 +640,20 @@ new GLTFLoader().load(MODEL, (gltf) => {
         (garments[garment] ||= []).push(o);
       }
     }
-    if (o.isBone && o.userData.jiggle) springs.push(new Spring(o, JSON.parse(o.userData.jiggle)));
   });
   const skeleton = model.getObjectByName("Armature");
-  colliders = JSON.parse(skeleton.userData.colliders).map((c) => ({ ...c, bone: skeleton.getObjectByName(c.bone) }));
-  const depth = (o) => (o.parent ? depth(o.parent) + 1 : 0);
-  springs.sort((a, b) => depth(a.bone) - depth(b.bone));
-  const byName = Object.fromEntries(springs.map((s) => [s.bone.name, s]));
-  flesh = new Flesh(body, new Set(springs.filter((s) => s.region !== "braid").map((s) => s.bone.name)));
+  groundFeet(body.skeleton);
+  const reset = snapshotPose();
+  const fingers = gltf.animations.find(clip => clip.name === "Idle").tracks
+    .filter(track => /^(thumb|index|middle|ring|pinky)_\d+_[lr]\.quaternion$/.test(track.name))
+    .map(track => [model.getObjectByName(track.name.split(".")[0]), track.values]);
+  bindPose = () => {
+    reset();
+    for (const [bone, values] of fingers) bone.quaternion.slerp(new THREE.Quaternion().fromArray(values), bone.name.endsWith("_r") ? .52 : .82);
+  };
+  ({ springs, flesh, contacts, update: updateDynamics } = createDynamics({ model, scene, settings, body, garments }));
   hide = new Hide(body);
   crown = new Crown(hair, garments.Helmet[0]);
-  contacts = ["Belt", "Skirt", "Mantle"].flatMap((name) => garments[name]).map((mesh) => new Contact(mesh));
-  model.updateMatrixWorld(true);
-  for (const spring of springs) {
-    spring.chained = Boolean(byName[spring.bone.parent.name]);
-    const tip = spring.bone.localToWorld(spring.tail.clone());
-    spring.obstacles = spring.region === "braid" ? colliders.filter((c) => !c.bone.name.includes("arm") && capsuleGap(c, tip, new THREE.Vector3()) > 0) : [];
-    if (spring.params.follow) spring.leader = byName[spring.params.follow];
-  }
-  for (const [a, b, strength] of COUPLING) {
-    if (!byName[a] || !byName[b]) continue;
-    byName[a].coupled.push([byName[b], strength]);
-    byName[b].coupled.push([byName[a], strength]);
-  }
-  model.updateMatrixWorld(true);
-  for (const spring of springs) spring.capture();
-  springs.forEach((s) => s.reset());
   face = new Face(model, [body, hair], eyes);
   mixer = new THREE.AnimationMixer(model);
   const clips = document.getElementById("clips");
@@ -1071,7 +664,7 @@ new GLTFLoader().load(MODEL, (gltf) => {
     button.onclick = () => play(clip.name);
     clips.append(button);
   }
-  play(gltf.animations.some((c) => c.name === "Idle") ? "Idle" : gltf.animations[0].name);
+  play(actions.Sway ? "Sway" : "Idle");
   player = new Player({ model, mixer, clips: Object.fromEntries(gltf.animations.map((c) => [c.name, c])), travel: JSON.parse(skeleton.userData.travel), world, camera, controls, sun: key, canvas });
   setCamera("Full");
   const chips = document.getElementById("garments");
@@ -1088,8 +681,11 @@ new GLTFLoader().load(MODEL, (gltf) => {
     button.onclick = () => dress(name);
     outfitButtons.append(button);
   }
-  dress(query.get("outfit") || "Nude");
+  dress(query.get("outfit") || "Bikini");
   document.getElementById("loading").remove();
+}, undefined, error => {
+  document.getElementById("loading").textContent = "Could not load Sigrid. Check the GLB and reload.";
+  console.error(error);
 });
 
 function wear(name, on) {
@@ -1103,6 +699,10 @@ function wear(name, on) {
     meshes.forEach((mesh) => (mesh.visible = visible));
   }
   for (const button of document.querySelectorAll("#garments button")) if (button.textContent === name) button.classList.toggle("on", on);
+  for (const button of document.querySelectorAll("#outfits button")) {
+    const pieces = OUTFITS[button.textContent];
+    button.classList.toggle("on", Object.keys(garments).every(g => Boolean(worn[g]) === pieces.includes(g)));
+  }
 }
 
 function dress(outfit) {
@@ -1113,31 +713,7 @@ function simulate(dt) {
   mixer.update(dt * settings.speed);
   model.updateMatrixWorld(true);
   face.update(dt * settings.speed);
-  pending = Math.min(pending + dt, 0.1);
-  const steps = Math.floor(pending / STEP);
-  pending -= steps * STEP;
-  const roots = springs.filter((s) => !s.chained);
-  for (const spring of roots) {
-    spring.aim();
-    spring.track(dt);
-  }
-  for (let i = 0; i < steps; i++) {
-    for (const spring of roots) if (!spring.leader) spring.force();
-    for (const spring of roots) if (!spring.leader) spring.integrate(STEP);
-  }
-  for (const spring of roots.filter((s) => !s.leader)) spring.apply();
-  for (const spring of roots.filter((s) => s.leader)) spring.apply();
-  for (const spring of springs.filter((s) => s.chained)) {
-    spring.aim();
-    spring.track(dt);
-    for (let i = 0; i < steps; i++) {
-      spring.force();
-      spring.integrate(STEP);
-    }
-    spring.apply();
-  }
-  flesh.update(dt, Math.ceil(steps / 2), 2 * STEP);
-  for (const contact of contacts) contact.update();
+  updateDynamics(dt, Math.sin(face.breath));
 }
 
 const anchor = new THREE.Vector3();
@@ -1156,13 +732,13 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05) * settings.timeScale;
   elapsed += dt;
-  world.update(elapsed);
-  if (model) {
+  if (outdoor.visible) world.update(elapsed);
+  if (model && !comparison && (!held || playing)) {
     if (playing) player.update(dt);
     simulate(dt);
-    follow();
+    if (!playing) follow();
   }
-  if (!playing) controls.update();
+  if (!playing && !comparison) controls.update();
   present();
 }
 animate();
@@ -1229,7 +805,101 @@ document.getElementById("occlusion").onchange = (e) => (settings.occlusion = e.t
 document.getElementById("depth").onchange = (e) => (settings.depth = e.target.checked);
 document.getElementById("faceted").onchange = (e) => model.traverse((o) => { if (o.isMesh) { o.material.flatShading = e.target.checked; o.material.needsUpdate = true; } });
 document.getElementById("particles").onchange = (e) => springs.forEach((s) => (s.marker.visible = e.target.checked));
-document.getElementById("spin").onchange = (e) => (controls.autoRotate = e.target.checked);
+const spin = document.getElementById("spin");
+spin.onchange = () => {
+  controls.autoRotate = spin.checked;
+  document.getElementById("rotate").classList.toggle("on", spin.checked);
+};
+document.getElementById("rotate").onclick = () => spin.click();
+document.getElementById("hold").onclick = () => hold(!held);
+const physics = document.getElementById("physics");
+physics.onclick = () => {
+  const enabled = physics.classList.toggle("on");
+  physics.setAttribute("aria-pressed", String(enabled));
+  const amount = document.getElementById("strength");
+  amount.disabled = !enabled;
+  settings.strength = enabled ? Number(amount.value) : 0;
+  hold(false);
+};
+const timeScale = document.getElementById("timeScale");
+const slow = document.getElementById("slow");
+slow.onclick = () => {
+  timeScale.value = timeScale.value === "0.25" ? "1" : "0.25";
+  timeScale.dispatchEvent(new Event("input"));
+};
+timeScale.addEventListener("input", () => slow.classList.toggle("on", timeScale.value === "0.25"));
+document.getElementById("studio").onclick = () => {
+  setStudio(true);
+  setCamera("Full");
+};
+document.getElementById("fjord").onclick = () => {
+  setStudio(false);
+  setCamera("Back");
+  camera.position.set(-0.46, 1.31, -2.53);
+  camera.fov = 50;
+  camera.updateProjectionMatrix();
+  controls.update();
+};
+for (const button of document.querySelectorAll("[data-camera]")) button.onclick = () => setCamera(button.dataset.camera);
+const wipe = document.getElementById("wipe");
+wipe.oninput = () => document.getElementById("split").style.setProperty("--share", wipe.value + "%");
+function compare(id) {
+  if (!comparison) {
+    const pose = snapshotPose();
+    const outfit = { ...worn };
+    const inStudio = studio.visible;
+    const saved = camera.clone(), target = controls.target.clone();
+    const locks = hair.visible;
+    const offsets = flesh.morph.array.slice();
+    comparison = () => {
+      pose();
+      for (const [name, on] of Object.entries(outfit)) wear(name, on);
+      hair.visible = locks;
+      flesh.morph.array.set(offsets);
+      flesh.morph.needsUpdate = true;
+      setStudio(inStudio);
+      camera.copy(saved);
+      controls.target.copy(target);
+      controls.enabled = true;
+      resize();
+      comparison = null;
+      document.body.classList.remove("comparing");
+    };
+    document.body.classList.add("comparing");
+    setStudio(true);
+    dress("Bikini");
+    hair.visible = true;
+    controls.enabled = false;
+    flesh.morph.array.fill(0);
+    flesh.morph.needsUpdate = true;
+  }
+  bindPose();
+  referencePose(body, views[id], camera, controls);
+  document.getElementById("art").src = window.assets ? window.assets[id] : views[id].image;
+  for (const button of document.querySelectorAll("[data-view]")) button.classList.toggle("on", button.dataset.view === id);
+}
+document.getElementById("compare").onclick = () => compare("q");
+for (const button of document.querySelectorAll("[data-view]")) button.onclick = () => compare(button.dataset.view);
+document.getElementById("return").onclick = () => comparison();
+const hint = document.getElementById("hint");
+const shortcuts = hint.textContent;
+function toggleUI(clean = !document.body.classList.contains("clean")) {
+  document.body.classList.toggle("clean", clean);
+  hint.textContent = clean ? "Show controls" : shortcuts;
+}
+hint.onclick = () => toggleUI();
+if (matchMedia("(max-width: 38rem)").matches) toggleUI(true);
+addEventListener("keydown", e => {
+  if (playing || e.repeat || !model) return;
+  if (comparison) {
+    if (e.code === "Escape") comparison();
+    return;
+  }
+  if (e.code === "KeyH") toggleUI();
+  if (e.code === "KeyJ") physics.click();
+  if (e.code === "Space" && e.target === document.body) hold(!held);
+  if (e.code === "Escape") toggleUI(false);
+});
 document.getElementById("follow").onchange = (e) => {
   settings.follow = e.target.checked;
   lastAnchor.setFromMatrixPosition(model.getObjectByName("spine_02").matrixWorld);
@@ -1250,7 +920,7 @@ let pressed = null;
 canvas.addEventListener("pointerdown", (e) => (pressed = [e.clientX, e.clientY]));
 canvas.addEventListener("pointerup", (e) => {
   if (playing) return capture();
-  if (!pressed || !body || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4) return;
+  if (comparison || !pressed || !body || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4) return;
   pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
   body.computeBoundingSphere();
@@ -1271,11 +941,15 @@ function setPlaying(on) {
   playing = on;
   document.body.classList.toggle("playing", on);
   if (on) {
+    labStudio = studio.visible;
+    setStudio(false);
     player.enter();
     capture();
     return;
   }
   player.exit();
+  setStudio(labStudio);
+  pause.classList.remove("on");
   if (document.pointerLockElement) document.exitPointerLock();
   if (document.fullscreenElement) document.exitFullscreen();
   navigator.keyboard?.unlock();
@@ -1289,7 +963,7 @@ document.addEventListener("pointerlockerror", () => pause.classList.toggle("on",
 document.getElementById("play").onclick = () => setPlaying(true);
 pause.onclick = (e) => { if (e.target.id !== "leave") capture(); };
 document.getElementById("leave").onclick = () => setPlaying(false);
-window.jiggleLab = { settings, springs, get flesh() { return flesh; }, get contacts() { return contacts; }, get hide() { return hide; }, play, setCamera, simulate, dress, wear, follow, lastAnchor, render: () => { controls.update(); present(); }, get model() { return model; }, get mixer() { return mixer; }, actions, renderer, camera, controls, composer, occlusion, get face() { return face; }, get player() { return player; }, setPlaying };
+window.jiggleLab = { settings, get springs() { return springs; }, get flesh() { return flesh; }, get contacts() { return contacts; }, get hide() { return hide; }, play, setCamera, simulate, dress, wear, follow, lastAnchor, render: () => { if (controls.enabled) controls.update(); present(); }, get model() { return model; }, get mixer() { return mixer; }, actions, renderer, camera, controls, composer, occlusion, get face() { return face; }, get player() { return player; }, setPlaying };
 </script>
 </body>
 </html>

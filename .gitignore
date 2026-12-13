@@ -5,3 +5,5 @@ output/sigrid/*.blend
 output/sigrid/*.fbx
 output/sigrid/*.glb
 game/baked/
+node_modules/
+release/

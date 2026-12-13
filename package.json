@@ -1,0 +1,16 @@
+{
+  "name": "sigrid",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pack": "node viewer/pack.js",
+    "test": "node --test viewer/tests/*.test.js"
+  },
+  "dependencies": {
+    "three": "0.169.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "playwright": "1.65.1"
+  }
+}
