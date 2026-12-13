@@ -24,7 +24,7 @@ export class Player {
     this.keys = new Set();
     this.velocity = new THREE.Vector3();
     this.yaw = 0;
-    this.pitch = 0.3;
+    this.pitch = 0.17;
     this.distance = 3.4;
     this.facingCamera = false;
     this.eye = LOOK.stand;
@@ -146,6 +146,7 @@ export class Player {
     const position = this.model.position.addScaledVector(this.velocity, dt);
     this.collide(position);
     position.y = this.world.height(position.x, position.z);
+    this.world.wade(position);
     if (moving && !this.jumping) {
       const turn = Math.atan2(input.x, input.z) - this.model.rotation.y;
       this.model.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-MOTION.turn * dt));
