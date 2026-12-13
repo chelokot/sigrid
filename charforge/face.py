@@ -22,6 +22,24 @@ def _smoothstep(x):
     return x * x * (3 - 2 * x)
 
 
+def sculpt(body, centres, spec):
+    co = _vertices(body)
+    x, y, z = (co - np.mean(centres, 0)).T
+    lateral = np.abs(x)
+    drop, width, lift, inset = np.array(spec["profile"]).T
+    front = _smoothstep((0.07 - y) / 0.07) * _smoothstep((0.11 - lateral) / 0.03)
+    jaw = _smoothstep((lateral - 0.024) / 0.032) * front
+    co[:, 0] += x * np.interp(-z, drop, width) * jaw
+    co[:, 1] += np.interp(-z, drop, inset) * front
+    co[:, 2] += np.interp(-z, drop, lift) * front
+    for centre in centres:
+        axis = np.array([np.sign(centre[0]), 1, 1])
+        for offset, sigma, shift in spec["planes"]:
+            weight = np.exp(-np.sum(((co - centre - axis * offset) / sigma) ** 2, 1))
+            co += np.outer(weight, axis * shift)
+    _set_vertices(body, co)
+
+
 def landmarks(body, centres):
     co = _vertices(body)
     size = 512

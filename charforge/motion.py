@@ -392,7 +392,7 @@ def _mirror(rotation):
     return rotation * [1.0, -1.0, -1.0]
 
 
-def record(arm, body, name, duration, pose_at, symmetric, clearance):
+def record(arm, body, name, duration, pose_at, symmetric, clearance, samples):
     pose_at = secondary(pose_at, duration)
     frames = range(int(round(duration * FPS)) + 1)
     corrections = {side: [] for side in SIDES}
@@ -416,6 +416,8 @@ def record(arm, body, name, duration, pose_at, symmetric, clearance):
         apply(arm, body, pose_at(frame / FPS))
         for side in SIDES:
             _swing_arm(arm, side, corrections[side][frame])
+        if frame % 5 == 0:
+            samples.append([np.array(bone.matrix @ bone.bone.matrix_local.inverted())[:3] for bone in arm.pose.bones])
         heights.append(arm.pose.bones["pelvis"].head.z)
         limbs.append([arm.pose.bones[f"{b}_{s}"].matrix.to_quaternion() for b in EXERTION_BONES for s in SIDES])
         for pb in arm.pose.bones:
@@ -426,7 +428,8 @@ def record(arm, body, name, duration, pose_at, symmetric, clearance):
             previous[pb.name] = q
             pb.keyframe_insert("rotation_quaternion", frame=frame, group=pb.name)
         arm.pose.bones["pelvis"].keyframe_insert("location", frame=frame, group="pelvis")
-    action["exertion"] = _exertion(np.array(heights), limbs).tolist()
+    effort = _exertion(np.array(heights), limbs)
+    action["exertion"] = (effort * (0.22 if name == "Sway" else 1)).tolist()
     return action
 
 
@@ -444,6 +447,35 @@ def idle(body):
                            "head": (2.0 + 1.5 * np.sin(2 * np.pi * t / 4 + 1.0), 3.0 * lean, 16.0 * np.sin(2 * np.pi * t / 8 + 0.6) ** 3)},
                 "legs": legs, "arms": swing, "reach": {}, "hands": {"l": 0.1, "r": 0.35}}
     return 8.0, pose, 0.0
+
+
+def sway(body):
+    duration = 4.0
+    legs = {side: leg(body, side, yaw=9, track=1.55) for side in SIDES}
+
+    def pose(t):
+        phase = 2 * np.pi * t / duration
+
+        def tilt(delay):
+            angle = phase - 2 * np.pi * delay / duration
+            return 0.78 * np.sin(angle) + 0.22 * np.sin(3 * angle - 0.6)
+
+        hips, ribs, shoulders = tilt(0.23), tilt(0.13), tilt(0.09)
+        rebound = np.sin(4 * phase - 0.4)
+        pelvis = ((-0.053 * hips, 0.012 * np.cos(2 * phase), -0.024 + 0.014 * rebound),
+                  (-3 + 2.8 * np.cos(4 * phase), -6 * hips, 6 * hips))
+        rotate = {"spine_01": (1 - 2.5 * rebound, 5 * hips, -2 * hips),
+                  "spine_02": (1.4 * rebound, 5 * ribs, -3 * ribs),
+                  "spine_03": (0.0, 3 * shoulders, -3 * shoulders),
+                  "neck_01": (1.5, 3 * tilt(0.04), 4.0 * shoulders),
+                  "head": (2 + 3 * np.cos(2 * phase), 7 * tilt(0), 9 * np.cos(phase))}
+        swing = {side: ((sign * 0.35 - 0.19 * tilt(0.20), 0.06 + sign * 0.12 * ribs, -1.0),
+                        (sign * 0.18 - 0.23 * tilt(0.31), -0.19 + sign * 0.12 * hips, -1.0))
+                 for side, sign in SIDES.items()}
+        return {"pelvis": pelvis, "rotate": rotate, "legs": legs, "arms": swing,
+                "reach": {}, "hands": {"l": 0.06, "r": 0.06}}
+
+    return duration, pose, 0.0
 
 
 def _gait(body, duration, stride, keys, pelvis, spine, arm_swing, grip, track):
@@ -661,7 +693,7 @@ def punch(body):
     return 0.8, keyed([(0.0, rest), (0.1, cocked), (0.2, thrown), (0.3, thrown), (0.52, rest), (0.8, rest)], loop=True), 0.0
 
 
-MOTIONS = {"Idle": (idle, False), "Walk": (walk, False), "Run": (run, False), "Crouch": (crouch, False), "Sneak": (sneak, False), "Jump": (jump, True),
+MOTIONS = {"Idle": (idle, False), "Sway": (sway, False), "Walk": (walk, False), "Run": (run, False), "Crouch": (crouch, False), "Sneak": (sneak, False), "Jump": (jump, True),
            "Punch": (punch, False), "Squat": (squat, True), "Split": (split, True), "Kick": (kick, False)}
 
 
@@ -669,10 +701,10 @@ def bake_all(arm, mesh, garments, margin):
     bpy.context.scene.render.fps = FPS
     body = Body(arm)
     clearance = Clearance(mesh, garments, margin)
-    actions, travel = [], {}
+    actions, travel, samples = [], {}, []
     for name, (make, symmetric) in MOTIONS.items():
         duration, pose, travel[name] = make(body)
-        actions.append(record(arm, body, name, duration, pose, symmetric, clearance))
+        actions.append(record(arm, body, name, duration, pose, symmetric, clearance, samples))
     arm["travel"] = json.dumps({name: round(speed, 4) for name, speed in travel.items()})
     for action in actions:
         track = arm.animation_data.nla_tracks.new()
@@ -680,4 +712,4 @@ def bake_all(arm, mesh, garments, margin):
         track.strips.new(action.name, 0, action)
     arm.animation_data.action = None
     _reset(arm)
-    return actions
+    return actions, np.swapaxes(np.asarray(samples), 0, 1)

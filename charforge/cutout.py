@@ -41,7 +41,8 @@ def _refine(verts, tris, region):
         inside = region(verts)
         tris = tris[inside[tris].max(1) > -REACH]
         longest = np.linalg.norm(verts[tris] - verts[np.roll(tris, 1, axis=1)], axis=2).max(1)
-        marked = (np.abs(inside[tris]).min(1) < 0.6 * longest) & (longest > EDGE)
+        near_edge = np.abs(inside[tris]).min(1) < 0.6 * longest
+        marked = longest > np.where(near_edge, EDGE, PANEL)
         if not marked.any():
             return verts, tris
         verts, tris = _subdivide(verts, tris, marked)
@@ -132,13 +133,14 @@ def shell(field, skin, region, seed, lift, relax, name, material, bones):
     points, values = points[keep], values[keep]
     points = points + _normals(points, faces) * lift
     pairs, rim, on_border = _links(len(points), faces)
-    for k in range(relax):
+    for _ in range(relax):
         step = _mean(points, pairs) - points
         normals = _normals(points, faces)
         along = _mean(points, rim) - points
         across = (step * normals).sum(1, keepdims=True) * normals
-        step[on_border] = (across + along * TAUBIN[k % 2])[on_border]
-        points = sdf.push_out(field, points + 0.5 * step, lift)
+        step[on_border] = (across + along)[on_border]
+        points = sdf.push_out(field, points + 0.5 * step, lift, iterations=1)
+    points = sdf.push_out(field, points, lift)
     flow = np.stack([points[:, 0] / SPAN + 0.5, np.minimum(values / TRIM, 0.5)], 1)
     return Part(name, material, points, [tuple(f) for f in faces], [tuple(flow[f]) for f in faces], bones)
 
@@ -146,5 +148,5 @@ def shell(field, skin, region, seed, lift, relax, name, material, bones):
 TRIM = 0.055
 REACH = 0.03
 EDGE = 0.012
-TAUBIN = (0.6, -0.63)
+PANEL = 0.019
 SPAN = 0.4

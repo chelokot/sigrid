@@ -36,14 +36,20 @@ def wrap(field, thetas, zs, lift, centre_y, tension=0.0, torso=False):
     return points
 
 
+def _band(field, spec, theta, bottom, upper):
+    centre = _axis_y(field, bottom.mean())
+    return np.stack([wrap(field, theta, bottom + (upper - bottom) * f, spec["lift"] + spec["puff"] * np.sin(np.pi * f),
+                          centre, spec["tension"], torso=True) for f in np.linspace(0, 1, spec["rows"])])
+
+
 def top(field, frames, spec):
     theta = 2 * np.pi * np.arange(spec["segments"]) / spec["segments"]
-    base = height(frames, spec["bottom"])
-    bottom = base - spec["sag"] * np.clip(-np.cos(theta), 0, None) ** 2
-    upper = height(frames, spec["top"]) - spec["dip"] * np.clip(np.cos(theta), 0, None) ** 6 - spec["underarm"] * np.sin(theta) ** 4
-    grid = np.stack([wrap(field, theta, bottom + (upper - bottom) * f, spec["lift"] + spec["puff"] * np.sin(np.pi * f),
-                          _axis_y(field, base + (upper.max() - base) * f), spec["tension"] * f, torso=True) for f in np.linspace(0, 1, spec["rows"])])
-    return grid_part("top", "top", grid, ["spine_02"])
+    front = np.clip(np.cos(theta) / 0.72, 0, 1)
+    front = front ** 2 * (3 - 2 * front)
+    back = np.clip(-np.cos(theta), 0, 1)
+    bottom = height(frames, spec["bottom"]) - spec["sag"] * (1 - front) + spec["arch"] * (back ** 2 + np.clip(np.cos(theta), 0, 1) ** 18)
+    upper = height(frames, spec["top"]) - spec["underarm"] * (1 - front) - spec["dip"] * back ** 2
+    return grid_part("top", "top", _band(field, spec, theta, bottom, upper), ["spine_02"])
 
 
 def belt(field, frames, spec):
@@ -170,36 +176,52 @@ def briefs(field, frames, skin, spec, material):
         facing = np.cos(np.arctan2(x, ahead))
         front = np.clip(ahead / spec["blend"] + 0.5, 0, 1)
         waist = spec["waist"] - spec["dip"][0] * np.clip(facing, 0, None) ** 2 - spec["dip"][1] * np.clip(-facing, 0, None) ** 2
-        shape = [crotch + (waist - spec["band"] - crotch) * np.clip(reach, 0, 1) ** curve + np.minimum(reach, 0)
-                 for crotch, curve, reach in zip(spec["crotch"], spec["curve"], ((x - gusset) / (spec["side"] - gusset) for gusset in spec["gusset"]))]
+        shape = []
+        for gusset, crotch, side, curve in zip(spec["gusset"], spec["crotch"], spec["side"], spec["curve"]):
+            reach = (x - gusset) / (side - gusset)
+            arc = (1 - np.clip(1 - reach, 0, 1) ** 2) ** curve
+            shape.append(crotch + (waist - spec["band"] - crotch) * arc + np.minimum(reach, 0))
         legline = front * shape[0] + (1 - front) * shape[1]
         return np.minimum(np.minimum(waist - z, z - legline), z - floor)
 
-    return [cutout.shell(field, skin, region, pelvis, spec["lift"], spec["relax"], material, material, ["pelvis"])]
+    piece = cutout.shell(field, skin, region, pelvis, spec["lift"], spec["relax"], material, material, ["pelvis"])
+    levels = pelvis[2] + np.linspace(floor + 0.01, spec["waist"], 30)
+    widths = spec["bridge"] * np.clip((levels - levels[0]) / 0.13, 0, 1)
+    origins = np.column_stack((widths, np.full_like(levels, hip), levels))
+    support = sdf.march(field, origins, np.broadcast_to([0, 1, 0], origins.shape), spec["lift"], 0.24)
+    x, y, z = piece.verts.T
+    span = np.interp(z, levels, widths)
+    centre = (y > hip) & (np.abs(x) < span)
+    chord = np.interp(z[centre], levels, support[:, 1])
+    slack = (1 - (x[centre] / span[centre]) ** 2) * (0.012 - 0.011 * span[centre] / spec["bridge"])
+    y[centre] = np.maximum(y[centre], chord - slack)
+    return [piece]
 
 
 def underwear(field, frames, skin, spec):
-    chest = frames.frame("spine_03")
-    n = spec["segments"]
-    theta = 2 * np.pi * np.arange(n) / n
+    bra = spec["bra"]
+    theta = 2 * np.pi * np.arange(bra["segments"]) / bra["segments"]
     front = np.cos(theta)
-    under = chest.point(0.0)[2] + spec["bra"]["band"]
-    nipple = frames.frame("breast_l").tail[2]
-    cup = np.exp(-((np.degrees(np.abs(np.arctan2(np.sin(theta), front))) - spec["bra"]["cup_angle"]) / 28.0) ** 2)
-    top = under + spec["bra"]["width"] + (nipple + spec["bra"]["over"] - under - spec["bra"]["width"]) * cup * (front > 0)
-    top -= spec["bra"]["dip"] * np.clip(front, 0, None) ** 12
-    bra_rows = [wrap(field, theta, under + (top - under) * f, spec["lift"] + spec["bra"]["puff"] * np.sin(np.pi * f), _axis_y(field, under + 0.03), spec["bra"]["tension"] * f, torso=True)
-                for f in np.linspace(0, 1, spec["rows"])]
-    parts = {"Breastband": [grid_part("bra", "bra", np.array(bra_rows), ["spine_02"])],
+    under = height(frames, bra["bottom"]) - bra["sag"] * np.clip(-front, 0, 1)
+    cup = np.exp(-((np.degrees(np.arccos(front)) - bra["cup_angle"]) / bra["spread"]) ** 2)
+    upper = under + bra["width"] + (height(frames, bra["top"]) - under - bra["width"]) * cup
+    grid = _band(field, bra, theta, under, upper)
+    parts = {"Breastband": [grid_part("bra", "bra", grid, ["spine_02"])],
              "Panties": briefs(field, frames, skin, spec["panties"], "panties")}
-    grid = np.array(bra_rows)
-    for s in (1, -1):
-        column = int(np.argmin(np.abs(theta - np.radians(spec["bra"]["cup_angle"] * s) % (2 * np.pi))))
-        start = grid[-1, column]
-        shoulder = np.array(frames.frame("clavicle_l" if s > 0 else "clavicle_r").point(0.6)) + [0.0, 0.0, 0.035]
-        back = grid[0, int(np.argmin(np.abs(theta - np.radians(180 - 25 * s) % (2 * np.pi))))]
-        path = sdf.push_out(field, catmull_rom([start, shoulder + [0, -0.035, 0], shoulder + [0, 0.035, 0], back], 16), spec["lift"] + 0.004)
-        parts["Breastband"].append(curve_loft("bra_strap", "bra_strap", path, [0.008] * len(path), 6, ["spine_03"], up=(0.0, 0.0, 1.0), squash=0.3))
+    centre = grid.mean(axis=(0, 1))
+    for sign, side in ((1, "l"), (-1, "r")):
+        start, end = [grid[-2, np.argmin(np.abs(theta - np.radians(a * sign) % (2 * np.pi)))] for a in (bra["cup_angle"], 155)]
+        shoulder = frames.frame("clavicle_" + side).point(0.64)
+        t = np.linspace(0, 1, 48)
+        lateral = start[0] + (end[0] - start[0]) * t + (shoulder[0] - 0.5 * (start[0] + end[0])) * np.sin(np.pi * t)
+        origins = np.tile(centre, (len(t), 3, 1))
+        origins[:, :, 0] = lateral[:, None] + [-0.008, 0.0, 0.008]
+        arc = np.array([start, end]) - centre
+        begin, finish = np.arctan2(arc[:, 2], -arc[:, 1]) % (2 * np.pi)
+        angles = np.linspace(begin, finish, len(t))
+        rays = np.column_stack((np.zeros_like(t), -np.cos(angles), np.sin(angles)))
+        strap = sdf.march(field, origins.reshape(-1, 3), np.repeat(rays, 3, axis=0), bra["lift"] + 0.002, 0.32)
+        parts["Breastband"].append(grid_part("bra_strap", "bra_strap", strap.reshape(origins.shape), ["spine_03"], closed=False, inside=centre))
     return parts
 
 
@@ -226,11 +248,15 @@ def paint(material, pos, nrm, flow, look):
         edge = np.minimum(vv, 1 - vv)
         if name in ("top", "bottom", "skirt", "belt", "boot", "bracer", "bra", "panties", "bra_strap"):
             color = c[name.replace("_strap", "")] * (0.93 + 0.07 * _noise(p, 40))[:, None]
-            if name in ("top", "skirt", "bracer", "bra", "panties"):
+            if name in ("skirt", "bracer", "bra", "panties"):
                 trim = np.clip(1 - edge / 0.09, 0, 1)[:, None]
                 color = color * (1 - trim) + c["trim"] * trim
+            if name in ("top", "bottom"):
+                hem = np.maximum(edge, 0) * (0.09 if name == "top" else cutout.TRIM)
+                color *= (1 - 0.24 * np.exp(-hem / 0.0015) + 0.075 * np.exp(-((hem - 0.0026) / 0.0013) ** 2))[:, None]
             if name == "bottom":
-                cleft = (0.7 * np.clip(nrm[sel, 1], 0, 1) * np.exp(-(p[:, 0] / 0.022) ** 2))[:, None]
+                drop = np.clip((p[:, 2].max() - p[:, 2] - 0.05) / 0.1, 0, 1)
+                cleft = (0.68 * np.clip(nrm[sel, 1], 0, 1) * np.exp(-(p[:, 0] / 0.018) ** 2) * drop)[:, None]
                 color = color * (1 - cleft) + c["cleft"] * cleft
             if name == "boot":
                 wraps = np.abs(((vv * 9 + uu) % 1.0) - 0.5) < 0.1

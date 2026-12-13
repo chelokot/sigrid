@@ -8,7 +8,7 @@ sys.path.insert(0, ROOT)
 import bpy
 import numpy as np
 
-from charforge import human, muscles, proportion, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout
+from charforge import human, muscles, proportion, skin, eyes, hair, jiggle, rig, texture, render, export, weights, motion, gear, face, cutout, contour, torso
 from charforge.mesher import GridField, _set_vertices, _vertices, decimate, select, soften, subdivide, vertex_normals
 
 PROTECTED = ("head", "neck", "hand", "foot", "ball", "thumb", "index", "middle", "ring", "pinky")
@@ -72,14 +72,20 @@ def image(name, pixels, path):
     return img
 
 
-def bake_flow(name, targets, painter, size, path):
+def bake_flow(name, targets, painter, size, path, visibility=None):
     pixels = np.zeros((size, size, 3))
     filled = np.zeros((size, size), bool)
     for obj, face_materials in targets:
         flow = np.empty(len(obj.data.loops) * 2)
         obj.data.uv_layers["Flow"].data.foreach_get("uv", flow)
-        pix, pos, nrm, poly, sampled = texture.texels(obj, size, loop_attributes=flow.reshape(-1, 2))
+        flow = flow.reshape(-1, 2)
+        if visibility:
+            light = visibility(obj)
+            flow = np.column_stack((flow, light[[loop.vertex_index for loop in obj.data.loops]]))
+        pix, pos, nrm, poly, sampled = texture.texels(obj, size, loop_attributes=flow)
         pixels[pix[:, 1], pix[:, 0]] = painter(face_materials[poly], pos, nrm, sampled)
+        if visibility:
+            pixels[pix[:, 1], pix[:, 0]] *= sampled[:, 2:]
         filled[pix[:, 1], pix[:, 0]] = True
     return image(name, texture.dilate(pixels, filled, 8), path)
 
@@ -109,6 +115,9 @@ def base(char):
         socket = np.linalg.norm(_vertices(body) - _vertices(eye).mean(0), axis=1) < char.SCULPT["socket"]
         _set_vertices(eye, _vertices(eye) + shift[socket].mean(0))
     _set_vertices(body, _vertices(body) + shift)
+    face.sculpt(body, [_vertices(eye).mean(0) for eye in helpers.values()], char.FACE)
+    torso.sculpt(body, frames)
+    contour.sculpt(body, frames)
     return body, armature, frames, eyes.eyeballs([helpers["Eye_L"], helpers["Eye_R"]], char.EYES["radius_scale"])
 
 
@@ -119,6 +128,7 @@ def lowpoly(body, char, centres):
         return (w[:, [j for j, n in enumerate(names) if n.startswith(char.LOWPOLY["keep"])]].sum(1) > 0.5) | crotch | face.features(body, centres, char.FACE["keep"])
 
     subdivide(body, keep())
+    contour.round_seat(body)
     _set_vertices(body, _vertices(body) + regions(body, char.SCULPT["strength"])[:, None] * texture.sample(body, asset(char, char.SCULPT["detail"])))
     decimate(body, char.LOWPOLY["ratio"], keep())
     names, w = rig.read_weights(body)
@@ -138,11 +148,9 @@ def main():
     body, armature, frames, balls = base(char)
     field = GridField(body)
 
-    head = hair.Head(field, [c for _, c, _ in balls], char.HAIR, asset(char, char.HAIR["volume"]))
+    head = hair.Head(field, [c for _, c, _ in balls], char.HAIR)
     hair_parts, chains = hair.hairstyle(head)
     centres = [c for _, c, _ in balls]
-    hair_parts += hair.lashes(skin.upper_lids(body, centres), centres, char.HAIR["lashes"])
-    owners = np.concatenate([[part.bones[0]] * len(part.verts) for part in hair_parts])
     outfit = gear.outfit(field, frames, head, cutout.surface(body), char.OUTFIT)
     strands = {key: rig.chain_bones(key, path, count, "head") for key, (path, count) in chains.items()}
     placed = jiggle.bones(field, frames, char.JIGGLE)
@@ -159,6 +167,8 @@ def main():
     lowpoly(body, char, centres)
     eye_radius = float(np.mean([r for _, _, r in balls]))
     face.rest_lids(body, centres, eye_radius, char.FACE["lids"])
+    hair_parts += hair.lashes(skin.upper_lids(body, centres), centres, char.HAIR["lashes"])
+    owners = np.concatenate([[part.bones[0]] * len(part.verts) for part in hair_parts])
     lids, lid_angles = face.lid_weights(body, centres, eye_radius, char.FACE["lids"])
     names, w = rig.read_weights(body)
     body_names, body_w = rig.split_weights(names, w, "head", lids)
@@ -195,7 +205,7 @@ def main():
     texture.pack([g for g, _ in garments], margin=0.003)
     skin_img = skin.bake(body, frames, [(c, r) for _, c, r in balls], char.SKIN, asset(char, char.SKIN["face"]), 2048, out + "_skin.png")
     eye_img = eyes.bake(balls, char.EYES, 512, out + "_eyes.png")
-    hair_img = bake_flow("Hair", [(hair_obj, hair_materials)], lambda m, p, n, f: hair.paint(m, p, n, f, char.HAIR_LOOK, asset(char, char.HAIR_LOOK["paint"]), head.eye), 1024, out + "_hair.png")
+    hair_img = bake_flow("Hair", [(hair_obj, hair_materials)], lambda m, p, n, f: hair.paint(m, p, n, f, char.HAIR_LOOK, asset(char, char.HAIR_LOOK["paint"]), head.eye), 1024, out + "_hair.png", hair.visibility)
     outfit_img = bake_flow("Outfit", garments, lambda m, p, n, f: gear.paint(m, p, n, f, char.OUTFIT_LOOK), 2048, out + "_outfit.png")
     for img, name in ((skin_img, "skin"), (hair_img, "hair"), (outfit_img, "outfit")):
         texture.grade(img, char.GRADE[name])
@@ -225,11 +235,12 @@ def main():
 
     meshes = [body, hair_obj] + [b for b, _, _ in balls] + [g for g, _ in garments]
     export.organize(char.NAME, armature, meshes)
-    actions = motion.bake_all(armature, body, [g for g, _ in garments if g.name in char.CLEARANCE["garments"]], char.CLEARANCE["margin"])
+    actions, samples = motion.bake_all(armature, body, [g for g, _ in garments if g.name in char.CLEARANCE["garments"]], char.CLEARANCE["margin"])
     for mesh in (body, hair_obj):
         face.animate(mesh, actions, char.FACE["curves"])
     print("TRIS", sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in meshes), "BONES", len(armature.data.bones))
-    export.export_glb(out + ".glb", armature, meshes)
+    with jiggle.packed(armature, [body, *(g for g, _ in garments)], samples):
+        export.export_glb(out + ".glb", armature, meshes)
     for track in [*armature.animation_data.nla_tracks, *body.data.shape_keys.animation_data.nla_tracks, *hair_obj.data.shape_keys.animation_data.nla_tracks]:
         track.mute = True
     export.export_fbx(out + ".fbx", armature, meshes)
