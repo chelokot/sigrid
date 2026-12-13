@@ -4,20 +4,40 @@ const KEYS = {
   forward: ["KeyW", "ArrowUp"], back: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"],
   run: ["ShiftLeft", "ShiftRight"], crouch: ["ControlLeft", "ControlRight", "KeyC"], jump: ["Space"], punch: ["KeyF"], view: ["KeyV", "F5"], release: ["Escape"],
 };
-const LOOK = { sensitivity: 0.0022, pitch: [-0.3, 1.25], distance: [1.4, 7], stand: 1.4, crouch: 0.95, fov: 55, ground: 0.25 };
+const LOOK = { sensitivity: 0.0022, pitch: [-0.3, 1.25], distance: [1.4, 7], stand: 1.15, crouch: 0.9, fov: 50, ground: 0.25 };
 const MOTION = { accel: 10, turn: 11, radius: 0.3, fade: 0.22, jumpSkip: 0.22, jumpFade: 0.12, jumpExit: 0.4, punchWeight: 20, punchFade: 0.06, punchRelease: 0.42, punchOut: 0.25 };
 const SHADOW = 7;
 const LOCOMOTION = ["Idle", "Walk", "Run", "Crouch", "Sneak"];
 const UP = new THREE.Vector3(0, 1, 0);
 
+function oppositeLead(clip) {
+  const mirrored = clip.clone();
+  for (const track of mirrored.tracks) {
+    if (!/^(pelvis|spine_\d+|neck_01|head|(?:thigh|calf|foot|ball|clavicle|upperarm|lowerarm|hand|(?:thumb|index|middle|ring|pinky)_\d+)_[lr])\./.test(track.name)) continue;
+    track.name = track.name.replace(/_([lr])\./, (_, side) => side === "l" ? "_r." : "_l.");
+    const values = track.values;
+    if (track.name.endsWith(".quaternion")) {
+      for (let i = 0; i < values.length; i += 4) {
+        values[i + 1] *= -1;
+        values[i + 2] *= -1;
+      }
+    } else if (track.name.endsWith(".position")) {
+      for (let i = 0; i < values.length; i += 3) values[i] *= -1;
+    }
+  }
+  return mirrored;
+}
+
 export class Player {
   constructor({ model, mixer, clips, travel, world, camera, controls, sun, canvas }) {
     Object.assign(this, { model, mixer, travel, world, camera, controls, sun, canvas });
     this.actions = Object.fromEntries(LOCOMOTION.map((name) => [name, mixer.clipAction(clips[name])]));
-    const leap = clips.Jump.clone();
-    leap.name = "JumpOnce";
-    this.leap = mixer.clipAction(leap).setLoop(THREE.LoopOnce, 1);
-    this.leap.clampWhenFinished = true;
+    this.timing = JSON.parse(model.getObjectByName("Armature").userData.leap);
+    this.takeoffs = [clips.Jump.clone(), clips.Leap.clone(), oppositeLead(clips.Leap)].map(clip => {
+      const action = mixer.clipAction(clip).setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      return action;
+    });
     const upper = new Set();
     model.getObjectByName("spine_01").traverse((o) => upper.add(o.name));
     this.strike = mixer.clipAction(new THREE.AnimationClip("PunchUpper", clips.Punch.duration, clips.Punch.tracks.filter((t) => upper.has(t.name.split(".")[0])))).setLoop(THREE.LoopOnce, 1);
@@ -25,7 +45,7 @@ export class Player {
     this.velocity = new THREE.Vector3();
     this.yaw = 0;
     this.pitch = 0.17;
-    this.distance = 3.4;
+    this.distance = 3;
     this.facingCamera = false;
     this.eye = LOOK.stand;
     this.current = null;
@@ -101,19 +121,33 @@ export class Player {
     this.pitch = THREE.MathUtils.clamp(this.pitch + e.movementY * LOOK.sensitivity, ...LOOK.pitch);
   }
 
-  setState(name, fade = MOTION.fade) {
+  setState(name, fade = MOTION.fade, phase) {
     const next = this.actions[name];
     if (next === this.current) return;
     next.reset().play();
+    if (this.travel[name] > 0) next.time = (phase ?? this.stridePhase()) * next.getClip().duration;
     if (this.current) next.crossFadeFrom(this.current, fade, false);
     this.current = next;
   }
 
+  stridePhase() {
+    if (!this.current || !this.travel[this.current.getClip().name]) return 0;
+    return this.current.time / this.current.getClip().duration % 1;
+  }
+
   jump() {
     if (this.jumping || this.held("crouch")) return;
+    const moving = this.held("forward") !== this.held("back") || this.held("left") !== this.held("right") || this.velocity.length() > this.travel.Walk * 0.5;
+    const phase = this.stridePhase();
+    const left = phase < 0.25 || phase >= 0.75;
+    this.leap = this.takeoffs[moving ? (left ? 2 : 1) : 0];
+    this.landingPhase = left ? 0.5 : 0;
+    this.runningJump = moving;
     this.jumping = true;
     this.leap.reset().play();
-    this.leap.time = MOTION.jumpSkip;
+    const offset = phase - (left ? Math.round(phase) : 0.5);
+    const match = this.current === this.actions.Run ? THREE.MathUtils.clamp(offset * this.current.getClip().duration, -0.05, 0.06) : 0;
+    this.leap.time = moving ? 0.2 + match : MOTION.jumpSkip;
     this.leap.crossFadeFrom(this.current, MOTION.jumpFade, false);
     this.current = this.leap;
   }
@@ -131,12 +165,20 @@ export class Player {
     const moving = input.lengthSq() > 0;
     const crouching = this.held("crouch");
     const gait = crouching ? (moving ? "Sneak" : "Crouch") : moving ? (this.held("run") ? "Run" : "Walk") : "Idle";
-    if (this.jumping && this.leap.time >= this.leap.getClip().duration - MOTION.jumpExit) {
-      this.jumping = false;
-      this.setState(gait, MOTION.fade * 1.5);
+    let lift = 0;
+    if (this.jumping) {
+      const { launch, land, exit } = this.timing;
+      const t = this.leap.time;
+      if (this.runningJump && t > launch && t < land) lift = 2.4 * (t - launch) * (land - t);
+      if (t >= (this.runningJump ? exit : this.leap.getClip().duration - MOTION.jumpExit)) {
+        this.jumping = false;
+        const phase = this.runningJump ? this.landingPhase + (t - land) / this.actions.Run.getClip().duration : 0;
+        this.setState(gait, this.runningJump ? 0.16 : MOTION.fade * 1.5, phase);
+      }
     }
-    if (!this.jumping) {
-      this.setState(gait);
+    if (!this.jumping) this.setState(gait);
+    const steering = !this.jumping || (this.runningJump && this.leap.time < this.timing.launch && moving);
+    if (steering) {
       this.velocity.lerp(input.normalize().multiplyScalar(this.travel[gait]), 1 - Math.exp(-MOTION.accel * dt));
     }
     if (this.striking && this.strike.time >= MOTION.punchRelease) {
@@ -146,12 +188,12 @@ export class Player {
     const position = this.model.position.addScaledVector(this.velocity, dt);
     this.collide(position);
     position.y = this.world.height(position.x, position.z);
-    this.world.wade(position);
-    if (moving && !this.jumping) {
+    if (!lift) this.world.wade(position);
+    if (moving && steering) {
       const turn = Math.atan2(input.x, input.z) - this.model.rotation.y;
       this.model.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-MOTION.turn * dt));
     }
-    this.eye += ((crouching ? LOOK.crouch : LOOK.stand) - this.eye) * (1 - Math.exp(-8 * dt));
+    this.eye += ((crouching ? LOOK.crouch : LOOK.stand) + lift - this.eye) * (1 - Math.exp(-9 * dt));
     this.follow(heading);
   }
 

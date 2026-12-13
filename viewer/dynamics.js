@@ -270,6 +270,7 @@ class Deformer {
   }
 
   skin() {
+    this.contact.fill(0);
     const m = this.mesh.skeleton.boneMatrices, bind = this.bind, bones = this.bones, w = this.weights, out = this.skinned, linear = this.linear;
     for (let n = 0, count = this.active.length; n < count; n++) {
       const x = bind[3 * n], y = bind[3 * n + 1], z = bind[3 * n + 2];
@@ -300,7 +301,6 @@ class Deformer {
       pusher.axis.set(0, pusher.collider.length, 0).applyMatrix4(bone.matrixWorld).sub(pusher.head);
     }
     const p = this.skinned, out = this.contact;
-    out.fill(0);
     for (const pusher of this.pushers) {
       const hx = pusher.head.x, hy = pusher.head.y, hz = pusher.head.z, ax = pusher.axis.x, ay = pusher.axis.y, az = pusher.axis.z;
       const inv = 1 / (ax * ax + ay * ay + az * az), r = pusher.radius, exempt = pusher.exempt;
@@ -334,15 +334,61 @@ class Deformer {
   }
 }
 
+class HemDriver {
+  constructor(thigh) {
+    this.thigh = thigh;
+    this.center = new THREE.Vector3();
+    this.velocity = new THREE.Vector3();
+    this.offset = new THREE.Vector3();
+    this.display = new THREE.Vector3();
+  }
+
+  update(dt, steps, h, strength) {
+    const goal = scratch.a.set(0, this.thigh.length * 0.4, 0).applyMatrix4(this.thigh.bone.matrixWorld);
+    if (!dt || goal.distanceTo(this.center) > TELEPORT_DISTANCE) {
+      this.velocity.set(0, 0, 0);
+      this.offset.set(0, 0, 0);
+    } else {
+      const motion = scratch.b.subVectors(goal, this.center).divideScalar(dt).clampLength(0, 8);
+      for (let i = 0; i < steps; i++) {
+        this.velocity.addScaledVector(this.offset, -380 * h).addScaledVector(motion, 5.2 * h).multiplyScalar(1 / (1 + 20 * h));
+        this.offset.addScaledVector(this.velocity, h).addScaledVector(motion, -0.37 * h);
+      }
+    }
+    this.center.copy(goal);
+    this.display.copy(this.offset).multiplyScalar(strength);
+    this.display.y *= 0.3;
+    saturate(this.display, 0.038);
+  }
+}
+
 class Contact extends Deformer {
-  constructor(mesh, colliders) {
+  constructor(mesh, colliders, hem) {
     super(mesh, colliders, () => true, { torso: false, scale: 1, margin: PUSH_MARGIN });
+    this.hem = hem;
+    if (hem) {
+      this.side = Float32Array.from(this.active, (_, n) => THREE.MathUtils.smoothstep(this.bind[3 * n], -0.11, 0.11));
+      this.flex = Float32Array.from(this.active, (_, n) => THREE.MathUtils.smoothstep(hem.top - this.bind[3 * n + 1], 0.075, 0.335));
+    }
+  }
+
+  drape() {
+    const { left, right } = this.hem;
+    for (let n = 0; n < this.active.length; n++) {
+      if (!this.flex[n]) continue;
+      const center = scratch.a.lerpVectors(right.center, left.center, this.side[n]);
+      const radial = scratch.b.fromArray(this.skinned, 3 * n).sub(center).normalize();
+      const delta = scratch.c.lerpVectors(right.display, left.display, this.side[n]);
+      delta.addScaledVector(radial, Math.max(0, -delta.dot(radial) - 0.004));
+      delta.multiplyScalar(this.flex[n]).toArray(this.contact, 3 * n);
+    }
   }
 
   update() {
     if (!this.mesh.visible) return;
     this.mesh.skeleton.update();
     this.skin();
+    if (this.hem) this.drape();
     this.push();
     this.write(this.contact);
   }
@@ -544,7 +590,12 @@ export function createDynamics({ model, scene, settings, body, garments }) {
   springs.sort((a, b) => depth(a.bone) - depth(b.bone));
   const byName = Object.fromEntries(springs.map((s) => [s.bone.name, s]));
   const flesh = new Flesh(body, colliders, springs, settings);
-  const contacts = ["Belt", "Skirt", "Mantle"].flatMap((name) => garments[name]).map((mesh) => new Contact(mesh, colliders));
+  const hem = {
+    left: new HemDriver(colliders.find((c) => c.bone.name === "thigh_l")),
+    right: new HemDriver(colliders.find((c) => c.bone.name === "thigh_r")),
+    top: Math.max(...garments.Skirt.map((mesh) => mesh.geometry.boundingBox.max.y)),
+  };
+  const contacts = ["Belt", "Skirt", "Mantle"].flatMap((name) => garments[name].map((mesh) => new Contact(mesh, colliders, name === "Skirt" ? hem : null)));
   model.updateMatrixWorld(true);
   for (const spring of springs) {
     spring.chained = Boolean(byName[spring.bone.parent.name]);
@@ -564,7 +615,8 @@ export function createDynamics({ model, scene, settings, body, garments }) {
   const lastPosition = new THREE.Vector3();
   let first = true;
   function update(dt, inhale) {
-    if (first || lastPosition.distanceTo(model.position) > TELEPORT_DISTANCE) {
+    const reset = first || lastPosition.distanceTo(model.position) > TELEPORT_DISTANCE;
+    if (reset) {
       for (const spring of springs) spring.reset();
       flesh.reset();
       first = false;
@@ -595,6 +647,8 @@ export function createDynamics({ model, scene, settings, body, garments }) {
       spring.apply(dt, inhale);
     }
     flesh.update(dt, steps, h);
+    hem.left.update(reset ? 0 : dt, steps, h, settings.strength);
+    hem.right.update(reset ? 0 : dt, steps, h, settings.strength);
     for (const contact of contacts) contact.update();
   }
   return { springs, contacts, flesh, update };

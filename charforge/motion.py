@@ -516,22 +516,85 @@ def walk(body):
 
 
 def run(body):
-    keys = [(0.0, 0.5, 0.0, -8.0, 0.0), (0.12, 0.18, 0.0, 0.0, 0.0), (0.26, -0.24, 0.0, 18.0, 0.1), (0.36, -0.48, 0.03, 42.0, 0.3),
-            (0.5, -0.38, 0.17, 55.0, 0.8), (0.66, -0.02, 0.22, 28.0, 0.9), (0.82, 0.42, 0.12, -4.0, 0.5), (0.93, 0.55, 0.035, -10.0, 0.2),
-            (1.0, 0.5, 0.0, -8.0, 0.0)]
+    period, speed = 20, 3.95
+    front = 0.296
+    contact = [(f, front - speed * f / FPS, 0, roll, 0.47) for f, roll in enumerate((3, 1.5, 0.5, 2, 9, 24, 46))]
+    keys = contact + [(7, -0.590, 0.095, 61, 0.49), (8, -0.620, 0.225, 76, 0.56), (10, -0.520, 0.415, 84, 0.62),
+                      (12, -0.245, 0.386, 67, 0.61), (14, 0.070, 0.271, 43, 0.57), (16, 0.333, 0.156, 17, 0.53),
+                      (18, 0.418, 0.095, 1, 0.47), (19, 0.381, 0.049, 2, 0.47), (period, *contact[0][1:])]
+    foot = monotone([k[0] for k in keys], [k[1:] for k in keys], loop=True)
 
-    def pelvis(p):
-        return ((0.014 * np.sin(2 * np.pi * (p - 0.05)), 0.0, -0.035 - 0.025 * np.cos(4 * np.pi * (p - 0.15))),
-                (11.0, -4.0 * np.sin(2 * np.pi * (p - 0.05)), -9.0 * np.cos(2 * np.pi * p)))
+    def pose(t):
+        frame = t * FPS % period
+        phase = frame * 2 * np.pi / period
+        compression = np.cos(2 * (phase - 0.3 * np.pi))
+        shift = np.cos(phase - 0.62)
+        twist = np.cos(phase + 0.58)
+        pelvis = ((0.021 * shift, 0, -0.056 - 0.036 * compression), (15 + 2 * compression, -5 * shift, -11 * twist))
+        rib = np.cos(phase + 0.43)
+        rotate = {"spine_01": (5, 3 * shift, 7 * rib), "spine_02": (3 - 1.8 * compression, 3.5 * shift, 9 * rib),
+                  "spine_03": (0, 1.5 * shift, 6 * rib), "neck_01": (-9, -1.7 * shift, -7 * rib),
+                  "head": (-5 - 2 * compression, -1.3 * shift, -3 * rib)}
+        legs, arms = {}, {}
+        for side, sign in SIDES.items():
+            forward, lift, roll, track = foot(frame + (period / 2 if side == "r" else 0))
+            legs[side] = leg(body, side, forward, lift, roll, yaw=4, track=track, knee=(0.012, -1, 0))
+            drive = sign * np.cos(phase + 0.54)
+            forearm = sign * np.cos(phase + 0.33)
+            arms[side] = (_rx(14 + 46 * drive, (sign * (0.28 + 0.12 * drive), 0, -1)),
+                          _rx(-86 + 59 * forearm, (sign * (-0.20 + 0.19 * forearm), 0, -1)))
+        return {"pelvis": pelvis, "rotate": rotate, "legs": legs, "arms": arms, "reach": {}, "hands": {"l": 0.52, "r": 0.52}}
+    return period / FPS, pose, speed
 
-    def spine(p, swing):
-        return {"spine_01": (4.0, 0.0, 5.0 * np.cos(2 * np.pi * p)), "spine_02": (3.0, 0.0, 7.0 * np.cos(2 * np.pi * p)),
-                "spine_03": (0.0, 0.0, 4.0 * np.cos(2 * np.pi * p)), "neck_01": (-8.0, 0.0, -6.0 * np.cos(2 * np.pi * p)),
-                "head": (-5.0 + 1.5 * np.cos(4 * np.pi * (p - 0.15)), 0.0, -4.0 * np.cos(2 * np.pi * p))}
 
-    def swing_arms(swing):
-        return {side: (_rx(52 * s * swing + 8, (s * 0.14, 0.0, -1.0)), _rx(40 * s * swing - 80, (-s * 0.1, 0.0, -1.0))) for side, s in SIDES.items()}
-    return _gait(body, 0.72, 0.95, keys, pelvis, spine, swing_arms, 0.6, 0.65)
+LEAP = {"launch": 12 / FPS, "land": 28 / FPS, "exit": 30 / FPS}
+
+
+def leap(body):
+    _, stride, speed = run(body)
+    start, end = LEAP["launch"], LEAP["land"]
+    load = monotone([6, 9, 10, 11, 12], [[-0.045], [-0.181], [-0.176], [-0.121], [-0.042]], loop=False)
+    absorb = monotone([28, 29, 30, 31, 33, 35], [[-0.042], [-0.116], [-0.161], [-0.172], [-0.091], [-0.025]], loop=False)
+    leading = monotone([6, 8, 10, 13, 17, 21, 24, 27, 28],
+                       [[16, 110, 84], [47, 126, 67], [68, 109, 46], [80, 90, 29], [84, 76, 22],
+                        [75, 58, 14], [58, 36, 7], [34, 20, 2], [26, 21, 3]], loop=False)
+    trailing = monotone([12, 14, 17, 21, 25, 28, 31],
+                        [[-19, 17, 46], [-23, 40, 62], [-17, 73, 78], [-8, 97, 90],
+                         [1, 108, 91], [16, 110, 84], [64, 124, 49]], loop=False)
+    gesture = monotone([6, 9, 13, 18, 24, 28, 31, 35],
+                       [[17, 1, 15, -90, 10, -70], [26, 0, 29, -63, 2, -92],
+                        [13, 12, 62, -5, -50, -136], [9, 16, 66, 27, -56, -134],
+                        [12, 11, 55, 16, -36, -118], [16, 7, 42, -18, -23, -100],
+                        [28, 1, 21, -48, -1, -70], [14, -8, -20, -121, 55, -29]], loop=False)
+
+    def pose(t):
+        frame = t * FPS
+        grounded = stride(t + 4 / FPS if t <= start else t - end)
+        if frame <= 6 or frame >= 35:
+            return grounded
+        rise = min(1.0, (frame - 6) / 5, (35 - frame) / 5)
+        mix = rise * rise * (3 - 2 * rise)
+        if t < start:
+            z = load(frame)[0]
+        elif t <= end:
+            z = -0.042 + 4.905 * (t - start) * (end - t)
+        else:
+            z = absorb(frame)[0]
+        lean, twist, left, wrist_l, right, wrist_r = gesture(frame)
+        pelvis = ((-0.028 * np.cos(np.pi * (t - start) / (end - start)), 0, z), (lean, 2, -twist))
+        rotate = {"spine_01": (4, -2, 0.6 * twist), "spine_02": (5, -1, 0.8 * twist),
+                  "spine_03": (0, 0, 0.6 * twist), "neck_01": (-0.5 * lean, 1, -0.6 * twist),
+                  "head": (-0.25 * lean, 0, -0.4 * twist)}
+        arms = {"l": (_rx(left, (0.41, 0, -1)), _rx(wrist_l, (0.08, 0, -1))),
+                "r": (_rx(right, (-0.24, 0, -1)), _rx(wrist_r, (0.31, 0, -1)))}
+        legs = grounded["legs"].copy()
+        for side, angles in (("l", leading), ("r", trailing)):
+            if (side == "l" and t < end) or (side == "r" and t > start):
+                ankle, pole, foot, toe, _ = swing(body, side, *angles(frame), hip_at(body, side, pelvis))
+                legs[side] = ankle, pole, foot, toe, 0.0
+        return blend(grounded, {"pelvis": pelvis, "rotate": rotate, "legs": legs, "arms": arms,
+                                "reach": {}, "hands": {"l": 0.17, "r": 0.36}}, mix)
+    return 52 / FPS, pose, speed
 
 
 def jump(body, duration=1.8):
@@ -693,7 +756,7 @@ def punch(body):
     return 0.8, keyed([(0.0, rest), (0.1, cocked), (0.2, thrown), (0.3, thrown), (0.52, rest), (0.8, rest)], loop=True), 0.0
 
 
-MOTIONS = {"Idle": (idle, False), "Sway": (sway, False), "Walk": (walk, False), "Run": (run, False), "Crouch": (crouch, False), "Sneak": (sneak, False), "Jump": (jump, True),
+MOTIONS = {"Idle": (idle, False), "Sway": (sway, False), "Walk": (walk, False), "Run": (run, False), "Crouch": (crouch, False), "Sneak": (sneak, False), "Jump": (jump, True), "Leap": (leap, False),
            "Punch": (punch, False), "Squat": (squat, True), "Split": (split, True), "Kick": (kick, False)}
 
 
@@ -706,6 +769,7 @@ def bake_all(arm, mesh, garments, margin):
         duration, pose, travel[name] = make(body)
         actions.append(record(arm, body, name, duration, pose, symmetric, clearance, samples))
     arm["travel"] = json.dumps({name: round(speed, 4) for name, speed in travel.items()})
+    arm["leap"] = json.dumps(LEAP)
     for action in actions:
         track = arm.animation_data.nla_tracks.new()
         track.name = action.name

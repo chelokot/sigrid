@@ -55,6 +55,14 @@ try {
     await capture(name);
   }
   await page.click('[data-camera="Full"]');
+  await page.click("#change");
+  for (const name of ["Full", "Front", "Side", "Back"]) {
+    await page.click("[data-camera=" + name + "]");
+    await capture("dress-" + name);
+  }
+  await page.click("#change");
+  await page.click('[data-camera="Full"]');
+  assert.deepEqual(await pose(), paused);
   await page.click("#fjord");
   await capture("fjord");
   await page.click("#studio");
@@ -81,7 +89,17 @@ try {
   await page.waitForFunction(() => window.jiggleLab.player.locked);
   await page.keyboard.down("w");
   await page.waitForFunction(() => window.jiggleLab.model.position.length() > 0.5);
+  await page.keyboard.down("Shift");
+  await page.waitForFunction(() => window.jiggleLab.player.velocity.length() > 3.8);
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => window.jiggleLab.player.current.getClip().name === "Leap");
+  await page.waitForFunction(() => window.jiggleLab.player.current.getClip().name === "Run");
+  await page.keyboard.up("Shift");
   await page.keyboard.up("w");
+  await page.waitForFunction(() => window.jiggleLab.player.velocity.length() < 0.1);
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => window.jiggleLab.player.current.getClip().name === "Jump");
+  await page.waitForFunction(() => window.jiggleLab.player.current.getClip().name === "Idle");
   await page.keyboard.press("Escape");
   await page.click("#leave");
   await page.waitForFunction(() => !document.body.classList.contains("playing"));

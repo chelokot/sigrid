@@ -137,6 +137,7 @@
 <nav id="angles" aria-label="Quick views">
   <button data-camera="Full">Full</button><button data-camera="Front">Front</button><button data-camera="Side">Side</button>
   <button data-camera="Back">Back</button><button data-camera="Face">Face</button><button data-camera="Hips">Hips</button>
+  <button id="change" aria-pressed="false">Dress</button>
   <button id="compare">Compare</button>
 </nav>
 <div id="split"><img alt="Original Sigrid artwork" id="art"></div>
@@ -171,7 +172,7 @@ const CAMERAS = {
   Full: ["pelvis", [0, 0, 0], [2.17, 0.35, 4.63], 24], Front: ["pelvis", [0, 0, 0], [0, 0.24, 5.1], 24],
   Back: ["pelvis", [0, 0, 0], [0, 0.24, -5.1], 24], Side: ["pelvis", [0, 0, 0], [5.1, 0.24, 0.12], 24],
   Chest: ["spine_03", [0, 0, 0.05], [0.55, 0.1, 1.2], 35], Hips: ["pelvis", [0, -0.1, -0.05], [-0.9, 0.1, -1.3], 35],
-  Profile: ["spine_03", [0, -0.05, 0.06], [1.05, 0.1, 0.24], 35], Face: ["head", [0, 0.05, 0.06], [0.3, 0.03, 0.8], 26],
+  Profile: ["spine_03", [0, -0.05, 0.06], [1.05, 0.1, 0.24], 35], Face: ["head", [0, 0.04, 0.055], [0.77, 0.04, 1.18], 18],
 };
 const settings = { eyeContact: true, mood: { joy: 0, anger: 0, sadness: 0, surprise: 0, doubt: 0 }, occlusion: true, depth: false, scatter: 0.45, speed: 1, timeScale: 1, strength: 1, softness: 1, bounce: 1, gravity: 1, flesh: 1, fleshFrequency: 4.5, fleshCoupling: 0.9, follow: false, regions: Object.fromEntries(Object.keys(REGIONS).map((k) => [k, true])) };
 
@@ -263,17 +264,18 @@ function eyeMaterial(map, iris) {
   material.userData.dilation = { value: 1 };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { eyeCentre: { value: blenderToThree(iris.centre) }, eyeAxis: { value: blenderToThree(iris.axis).normalize() },
-      eyePupil: { value: iris.pupil + 2.5 }, dilation: material.userData.dilation });
+      eyePupil: { value: iris.pupil }, dilation: material.userData.dilation });
     shader.vertexShader = "varying vec3 vEyeLocal;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvEyeLocal = position;");
     shader.fragmentShader = "uniform vec3 eyeCentre; uniform vec3 eyeAxis; uniform float eyePupil; uniform float dilation; varying vec3 vEyeLocal;\n" + shader.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
       float eyeAngle = degrees(acos(clamp(dot(normalize(vEyeLocal - eyeCentre), eyeAxis), -1.0, 1.0)));
-      float pupil = eyePupil * dilation;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.01, 0.01), 1.0 - smoothstep(pupil - 0.5, pupil + 0.5, eyeAngle));`);
+      float pupil = min(14.0, eyePupil * dilation);
+      float shine = smoothstep(0.32, 0.66, min(diffuseColor.g, diffuseColor.b));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.01, 0.01), (1.0 - shine) * (1.0 - smoothstep(pupil - 0.5, pupil + 0.5, eyeAngle)));`);
   };
   return material;
 }
 
-const GAZE = { yaw: 30, pitch: 18, camera: 65, speed: 22, saccade: [0.35, 2.4], wander: [7, 4], blink: [2.2, 5.5], close: 0.06, shut: 0.045, open: 0.15 };
+const GAZE = { yaw: 23, pitch: 16, camera: 55, speed: 18, saccade: [0.35, 2.4], wander: [5, 3], blink: [2.2, 5.5], close: 0.06, shut: 0.045, open: 0.15 };
 const MOODS = ["joy", "anger", "sadness", "surprise", "doubt"];
 const MOOD_PRESETS = {
   Neutral: {}, Happy: { joy: 1 }, "Shy joy": { joy: 0.7, doubt: 0.75 }, Rage: { anger: 1, surprise: 0.15 }, Sad: { sadness: 0.9 },
@@ -350,7 +352,7 @@ class Face {
     const toCamera = this.head.worldToLocal(camera.position.clone()).sub(eyesAt);
     const distance = toCamera.length();
     toCamera.normalize();
-    const facing = settings.eyeContact && THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(toCamera.z, -1, 1))) < GAZE.camera;
+    const angle = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(toCamera.z, -1, 1)));
     const nerves = 1 + 1.5 * m.anger + 1.2 * m.doubt + 0.6 * m.surprise;
     if (this.time > this.saccadeAt) {
       this.saccadeAt = this.time + random(GAZE.saccade) / nerves;
@@ -358,9 +360,9 @@ class Face {
       if (Math.random() < 0.35 * m.doubt + 0.15 * m.sadness) this.averted = this.time + random([0.7, 1.8]);
     }
     const away = this.time < this.averted;
-    const contact = facing && !away;
-    const aim = contact ? toCamera : new THREE.Vector3(away ? 0.35 * Math.sign(this.wander.x || 1) : 0, -0.08 - 0.2 * m.sadness - (away ? 0.15 : 0), 1).normalize();
-    const jitter = contact ? 0.35 : 1;
+    const contact = settings.eyeContact && !away ? 1 - THREE.MathUtils.smoothstep(angle, GAZE.yaw, GAZE.camera) : 0;
+    const aim = new THREE.Vector3(away ? 0.35 * Math.sign(this.wander.x || 1) : 0, -0.06 - 0.2 * m.sadness - (away ? 0.15 : 0), 1).normalize().lerp(toCamera, contact).normalize();
+    const jitter = 1 - 0.8 * contact;
     let yaw = THREE.MathUtils.radToDeg(Math.atan2(aim.x, aim.z)) + this.wander.x * jitter;
     let pitch = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(aim.y, -1, 1))) + this.wander.y * jitter;
     yaw = THREE.MathUtils.clamp(yaw, -GAZE.yaw, GAZE.yaw);
@@ -369,7 +371,7 @@ class Face {
       Math.cos(THREE.MathUtils.degToRad(yaw)) * Math.cos(THREE.MathUtils.degToRad(pitch)));
     const settle = 1 - Math.exp(-GAZE.speed * dt);
     this.direction.lerp(target, settle).normalize();
-    this.convergence = THREE.MathUtils.lerp(this.convergence, contact ? 1 / Math.max(distance, 0.3) : 0, settle);
+    this.convergence = THREE.MathUtils.lerp(this.convergence, contact / Math.max(distance, 0.3), settle);
     for (const [i, bone] of this.bones.entries()) {
       const rest = this.eyeRest[i];
       const forward = new THREE.Vector3(0, 1, 0).applyQuaternion(rest);
@@ -478,14 +480,14 @@ resize();
 const scratch = { a: new THREE.Vector3() };
 
 const GARMENTS = ["Breastband", "Panties", "Top", "Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers", "Helmet", "Axe"];
-const OUTFITS = { Nude: [], Underwear: ["Breastband", "Panties"], Bikini: ["Top", "Bottom"], Dressed: ["Top", "Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers", "Axe"],
-                  Warrior: ["Top", "Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers", "Axe", "Helmet"] };
+const fieldKit = ["Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers"];
+const OUTFITS = { Nude: [], Underwear: ["Breastband", "Panties"], Bikini: ["Top", "Bottom"], Dressed: fieldKit, Warrior: [...fieldKit, "Axe", "Helmet"] };
 
 
 const TUCK = 0.4;
 const CROWN_SECTORS = [24, 8];
 const CROWN_MARGIN = 0.012;
-const HIDING = ["Breastband", "Panties", "Top", "Bottom", "Belt", "Boots", "Bracers"];
+const HIDING = ["Breastband", "Panties", "Top", "Bottom", "Belt", "Mantle", "Boots", "Bracers"];
 const worn = {};
 
 class Crown {
@@ -670,7 +672,8 @@ new GLTFLoader().load(MODEL, (gltf) => {
   const chips = document.getElementById("garments");
   for (const name of GARMENTS.filter((g) => garments[g])) {
     const button = document.createElement("button");
-    button.textContent = name;
+    button.textContent = name === "Mantle" ? "Tunic" : name;
+    button.dataset.garment = name;
     button.onclick = () => wear(name, !button.classList.contains("on"));
     chips.append(button);
   }
@@ -698,7 +701,10 @@ function wear(name, on) {
     if (garment === "Helmet") crown.set(visible);
     meshes.forEach((mesh) => (mesh.visible = visible));
   }
-  for (const button of document.querySelectorAll("#garments button")) if (button.textContent === name) button.classList.toggle("on", on);
+  for (const button of document.querySelectorAll("#garments button")) if (button.dataset.garment === name) button.classList.toggle("on", on);
+  const change = document.getElementById("change");
+  change.textContent = worn.Mantle ? "Bikini" : "Dress";
+  change.setAttribute("aria-pressed", Boolean(worn.Mantle));
   for (const button of document.querySelectorAll("#outfits button")) {
     const pieces = OUTFITS[button.textContent];
     button.classList.toggle("on", Object.keys(garments).every(g => Boolean(worn[g]) === pieces.includes(g)));
@@ -708,6 +714,7 @@ function wear(name, on) {
 function dress(outfit) {
   for (const name of Object.keys(garments)) wear(name, OUTFITS[outfit].includes(name));
 }
+document.getElementById("change").onclick = () => dress(worn.Mantle ? "Bikini" : "Dressed");
 
 function simulate(dt) {
   mixer.update(dt * settings.speed);
@@ -734,7 +741,7 @@ function animate() {
   elapsed += dt;
   if (outdoor.visible) world.update(elapsed);
   if (model && !comparison && (!held || playing)) {
-    if (playing) player.update(dt);
+    if (playing) player.update(dt * settings.speed);
     simulate(dt);
     if (!playing) follow();
   }

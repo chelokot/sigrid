@@ -4,17 +4,17 @@ Sigrid is an adult Viking built procedurally in Blender. The web viewer opens on
 
 Open `release/Sigrid.html` in a WebGL 2 browser. It contains the GLB, four original reference images and the renderer. It works offline. To generate it from the exported model run `npm ci` and `npm run pack` in the project root.
 
-Open `release/Sigrid.blend` for the lit Blender scene. Press Space to play the baked Sway loop. The other outfits and the armature are hidden in the Outliner. The five cameras are orthographic. Use the web viewer for interactive springs and surface ripples. The raw asset in `output/sigrid` keeps all layers visible and all tracks muted.
+Open `release/Sigrid.blend` for the reference outfit or `release/Tunic.blend` for the field outfit. Press Space to play the baked Sway loop. The other outfits and the armature are hidden in the Outliner. The five cameras are orthographic. Use the web viewer for interactive springs and surface ripples. The raw asset in `output/sigrid` keeps all layers visible and all tracks muted.
 
 **Compare** places the artwork over a posed 3D model. Choose front three-quarter, side, rear three-quarter or back, then drag the divider to inspect the alignment. Each view sets the camera and limb rotations on the same mesh. **Done** restores the previous outfit, pose and camera. The four images were generated separately and disagree in places.
 
-**J** toggles secondary motion during playback. Try a jump at ¼ speed or switch between Sway and Run. **H** hides the controls. Click Show controls or press H again to restore them.
+**Dress** switches to the teal tunic. **Bikini** returns to the reference outfit. **J** toggles secondary motion during playback. Try Leap at ¼ speed or switch between Sway and Run. **H** hides the controls. Click Show controls or press H again to restore them.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `output/sigrid/sigrid.glb` | Body, eyes, hair with lashes and a woven braid, 11 outfit pieces and 11 animations. Bone `extras` store the spring settings. Armature `extras` store colliders and each clip’s `travel` speed in m/s. |
+| `output/sigrid/sigrid.glb` | Body, eyes, hair with lashes and a woven braid, 11 outfit pieces and 12 animations. Bone `extras` store the spring settings. Armature `extras` store colliders, each clip’s `travel` speed in m/s and the `leap` takeoff, landing and exit times in seconds. |
 | `output/sigrid/sigrid.fbx` | The same asset for Unity or Unreal. Every animation is a separate take. |
 | `output/sigrid/sigrid.blend` | Editable source with packed textures. Each animation is a muted NLA track; unmute one to preview it. |
 | `output/sigrid/sigrid_*.png` | Textures: skin 2048², outfit 2048², hair 1024², eyes 512². |
@@ -25,7 +25,7 @@ Open `release/Sigrid.blend` for the lit Blender scene. Press Space to play the b
 | `viewer/player.js` | Play mode: third-person controller, camera and clip state machine. |
 | `game/` | Earlier Godot client with its own world, solver and export pipeline. |
 
-The exported meshes total 66,250 triangles across all outfit pieces and the character.
+The exported meshes total 79,410 triangles across all outfit pieces and the character.
 
 The body retains dense geometry at the hands, feet, facial features, breasts and crotch. Other regions are subdivided, shaped with `charforge/characters/sigrid_detail.npy` and decimated. Normals blend faceted and smooth shading by region.
 
@@ -40,10 +40,11 @@ The Blender rig has 95 bones, including 24 soft-tissue springs, 12 hair springs 
 | `Idle` | Contrapposto weight shift with a hand on the hip, and breathing. |
 | `Sway` | Four-second loop. The head leads the shoulders, the pelvis counter-rotates and the wrists trail the change of direction. |
 | `Walk` | Heel strike → flat → heel lift with the toes bending → toe-off. |
-| `Run` | Has a flight phase and pumping arms. |
+| `Run` | A 20-frame cycle at 3.95 m/s with a forward lean, opposite arm drive, compression and flight between contacts. |
 | `Crouch` | Low ready stance with breathing. |
 | `Sneak` | Crouched walk with short, soft steps. |
 | `Jump` | Anticipation, push-off onto the toes, flight with pointed feet, then a landing that absorbs the impact. |
+| `Leap` | A running takeoff on the right foot, 16 frames airborne, then a left-foot landing. The player can mirror the clip to match the current stride. |
 | `Squat` | One smooth deep squat with the arms reaching forward for balance. |
 | `Split` | A straddle split lowered with the hands sliding from thighs to knees to the floor. She sits upright with her palms planted beside her hips, leans into a stretch, then loads her half-bent arms and pushes explosively back up to standing. |
 | `Kick` | Guard → chamber → snap high front kick on a slightly bent support knee. |
@@ -110,15 +111,15 @@ Open `http://127.0.0.1:8765/viewer/`.
   - Studio uses neutral lights and a grey backdrop. Fjord uses AgX tone mapping and a separate contrast and saturation pass.
 - A low-poly Nordic scene: sky dome with sun glow and clouds, hills, a paved plaza, a dirt path with stepping stones to a longhouse, a fence, a stone circle, a runestone, a campfire with flickering light, pines and birches, mossy rocks, bushes and wind-swept grass with flowers. A full-length mirror stands at the plaza edge. It has image-based lighting from the sky, a warm key light with soft shadows, a cool rim light and fog.
 - Neck tendons tense with head rotation and effort: the side opposite the turn bulges.
-- Outfit presets (Nude, Underwear, Bikini, Dressed, Warrior) toggle whole sets. Each piece also has its own switch.
+- Outfit presets (Nude, Underwear, Bikini, Dressed, Warrior) toggle whole sets. Each piece also has its own switch. The tunic and shoulder strap share the exported mesh name `Mantle`. Dressed adds `Bottom`, `Belt`, `Skirt`, `Boots` and `Bracers`. Two damped anchors let the hem trail the legs while keeping the waist fixed.
 - Skin that is fully covered by a tight garment is not drawn, so it can't poke through. With the helmet on, the hair above its rim is tucked inside the skull, so no render pass (shadows, ambient occlusion) sees it.
 - Thighs, calves and arms push the Belt, Skirt and Mantle out of the way. They also push the soft flesh of other body parts, so a high kick dents the belly instead of passing through it.
 - **Play as Sigrid** switches to play mode:
-  - WASD or arrows move relative to the camera, Shift runs, Ctrl or C crouches (moving while crouched sneaks), Space jumps, F punches.
+  - WASD or arrows move relative to the camera, Shift runs, Ctrl or C crouches (moving while crouched sneaks), F punches. Space triggers Jump at rest or Leap in motion. Keep Shift and W held to continue the run after landing.
   - The mouse turns the camera and the wheel zooms. V or F5 toggles the camera between behind-above and in-front-above.
   - Esc frees the mouse and pauses. A click captures it again, and "Back to lab" leaves play mode.
   - Play mode asks for fullscreen with a keyboard lock where the browser supports it (Chromium), so Ctrl+W can't close the tab. Without the lock, use C to crouch.
-  - Ground speed matches each clip's `travel` speed, so the feet don't slide. The punch plays on the upper body only, so it works while walking or running. She collides with trees, rocks, the house, the fence and the mirror.
+  - Ground speed follows each clip's `travel` speed and the playback rate. The punch plays on the upper body only, so it works while walking or running. She collides with trees, rocks, the house, the fence and the mirror.
 - Camera presets are placed relative to bones, so they fit any character. There is also a follow-body camera, a turntable, faceted shading and spring markers.
 
 ## Verifying the export
@@ -133,6 +134,7 @@ for check in contour cloth blink; do
   blender --factory-startup -b --python-exit-code 1 -P charforge/tests/$check.py -- output/sigrid/sigrid.glb || exit 1
 done
 blender -b output/sigrid/sigrid.blend --python-exit-code 1 -P charforge/tests/packing.py
+blender -b output/sigrid/sigrid.blend --python-exit-code 1 -P charforge/tests/stride.py
 ```
 
 The browser check saves the canvas directly at 1086 × 1448 with the reference overlay excluded. `measure.py` estimates foreground from the warm colour of the character and fills holes. It reports silhouette intersection over union, the share of the foreground union within a CIELAB distance of 10, and mean colour distance inside the intersection. Each view has equal weight. These measurements depend on lighting and registration. The geometry tests instead reimport the asset and inspect landmark positions, mesh contacts and eyelid closure.
@@ -247,6 +249,7 @@ blender --command extension install-file -r user_default -e assets/downloads/mpf
 blender -b -P charforge/build.py -- sigrid output/sigrid
 mkdir -p release
 blender -b output/sigrid/sigrid.blend --python-exit-code 1 -P charforge/studio.py -- release/Sigrid.blend
+blender -b output/sigrid/sigrid.blend --python-exit-code 1 -P charforge/studio.py -- release/Tunic.blend Dressed
 ```
 
 ## Pipeline (`charforge/`)
@@ -259,7 +262,7 @@ blender -b output/sigrid/sigrid.blend --python-exit-code 1 -P charforge/studio.p
 | `eyes.py` | Eyeballs and painted irises with catchlights. |
 | `contour.py`, `torso.py` | Shape the pelvis, thigh sweep, shoulders, arms and abdomen before fitting clothing. |
 | `hair.py` | Sculpt swept locks, weave three strands down the shoulder, fit lashes to the lids and bake local occlusion between strands. |
-| `gear.py` | Viking outfit pieces probed around the body. Their weights are copied from the body, so clothes follow the jiggle. |
+| `gear.py`, `wardrobe.py` | Fit garments around the body, shape the boots and trim, paint the atlas and distribute skirt weights between the pelvis and thighs. |
 | `cutout.py` | Garments cut out of the body surface by a region function. Triangles near the cut are refined so narrow bands survive, then the shell is lifted off the skin and relaxed so it spans hollows like real fabric. |
 | `jiggle.py` | Jiggle bone placement, parent-only weight transfer, breast tip chains, physics tags and colliders. |
 | `motion.py` | Procedural animation: monotone-spline keyed poses and procedural gaits with a foot-roll model, driven through analytic 2-bone IK with pole-aligned twist and baked to FK keys. |
