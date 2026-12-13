@@ -106,6 +106,9 @@
     <div class="chips" id="regions"></div>
   </section>
   <section data-tab="face">
+    <h2>Portrait</h2>
+    <div class="row"><label for="fullness">Fullness</label><input id="fullness" type="range" min="0" max="100" step="1" value="60"><output for="fullness">60</output></div>
+    <div class="chips"><button id="lean">Lean</button><button id="natural">Default</button><button id="round">Fuller</button></div>
     <h2>Mood</h2>
     <div class="chips" id="moods"></div>
     <div class="row"><span>Joy</span><input id="mood-joy" type="range" min="0" max="1" step="0.05" value="0"><output for="mood-joy"></output></div>
@@ -128,6 +131,7 @@
     <div class="chips" id="cameras"></div>
     <div class="row"><label class="check"><input id="spin" type="checkbox"> Turntable</label><label class="check"><input id="follow" type="checkbox"> Follow body</label></div>
     <h2>Rendering</h2>
+    <div class="row"><label class="check"><input id="portrait" type="checkbox" checked> Portrait lighting</label></div>
     <div class="row"><span>Skin scatter</span><input id="scatter" type="range" min="0" max="1.5" step="0.05" value="0.45"><output for="scatter"></output></div>
     <div class="row"><label class="check"><input id="occlusion" type="checkbox" checked> AO</label><label class="check"><input id="depth" type="checkbox"> DOF</label><label class="check"><input id="faceted" type="checkbox"> Faceted</label></div>
     <div class="row"><label class="check"><input id="hair" type="checkbox" checked> Hair</label><label class="check"><input id="particles" type="checkbox"> Springs</label></div>
@@ -186,7 +190,9 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-const { rig: studio, backdrop, groundFeet } = studioRig();
+const { rig: studio, backdrop, groundFeet, lightPortrait } = studioRig();
+const portrait = document.getElementById("portrait");
+portrait.onchange = () => lightPortrait(portrait.checked);
 scene.onBeforeRender = () => {
   scene.background = studio.visible && !scene.overrideMaterial ? backdrop : null;
 };
@@ -198,8 +204,8 @@ scene.add(studio, outdoor);
 const landscape = new THREE.PMREMGenerator(renderer).fromScene(world.environment, 0.02).texture;
 scene.environmentIntensity = 0.7;
 outdoor.add(new THREE.HemisphereLight(0xfff1dc, 0x6b5a3a, 0.7));
-const key = new THREE.DirectionalLight(0xffe0c0, 3.2);
-key.position.set(-2.4, 3.0, 2.8);
+const key = new THREE.DirectionalLight(0xffd5a8, 3.6);
+key.position.set(-2.1, 2.2, 4.2);
 key.castShadow = true;
 key.shadow.mapSize.set(4096, 4096);
 key.shadow.bias = -0.0004;
@@ -207,8 +213,8 @@ key.shadow.normalBias = 0.02;
 key.shadow.radius = 5;
 Object.assign(key.shadow.camera, { left: -2.2, right: 2.2, top: 2.6, bottom: -0.6, near: 0.5, far: 12 });
 outdoor.add(key, key.target);
-for (const [x, y, z, intensity] of [[2.2, 2.2, -2.0, 2.6], [-2.3, 1.9, -2.2, 1.6]]) {
-  const rim = new THREE.DirectionalLight(0x9fc0ff, intensity);
+for (const [x, y, z, tint, intensity] of [[2.2, 2.2, -2.0, 0x9fc0ff, 1.75], [-2.3, 1.9, -2.2, 0xffe6d5, 1.75]]) {
+  const rim = new THREE.DirectionalLight(tint, intensity);
   rim.position.set(x, y, z);
   outdoor.add(rim);
 }
@@ -223,7 +229,6 @@ const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerW
 composer.addPass(new RenderPass(scene, camera));
 const occlusion = new GTAOPass(scene, camera, innerWidth, innerHeight);
 occlusion.updateGtaoMaterial({ radius: 0.25, distanceExponent: 1.5, thickness: 1.0, scale: 1.2, samples: 16 });
-occlusion.blendIntensity = 0.85;
 composer.addPass(occlusion);
 const focus = new BokehPass(scene, camera, { focus: 4.0, aperture: 0.0025, maxblur: 0.006 });
 composer.addPass(focus);
@@ -242,7 +247,6 @@ function setStudio(on) {
   scene.environment = on ? null : landscape;
   renderer.toneMapping = on ? THREE.NoToneMapping : THREE.AgXToneMapping;
   grade.enabled = !on;
-  occlusion.blendIntensity = on ? 0.45 : 0.85;
   document.getElementById("studio").classList.toggle("on", on);
   document.getElementById("fjord").classList.toggle("on", !on);
 }
@@ -250,17 +254,20 @@ setStudio(true);
 
 function present() {
   if (studio.visible) studio.rotation.y = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
-  occlusion.enabled = settings.occlusion;
+  const distance = camera.position.distanceTo(controls.target);
+  const frameHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  occlusion.blendIntensity = (studio.visible ? 0.45 : 0.85) * THREE.MathUtils.smoothstep(frameHeight, 0.15, 0.77);
+  occlusion.enabled = settings.occlusion && occlusion.blendIntensity > 0;
   focus.enabled = settings.depth;
-  focus.uniforms.focus.value = camera.position.distanceTo(controls.target);
+  focus.uniforms.focus.value = distance;
   composer.render();
 }
 
 const blenderToThree = (v) => new THREE.Vector3(v[0], v[2], -v[1]);
 
 function eyeMaterial(map, iris) {
-  const material = new THREE.MeshPhysicalMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.26,
-    roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.02 });
+  const material = new THREE.MeshPhysicalMaterial({ map, emissive: 0xffffff, emissiveIntensity: 0.21,
+    roughness: 0.35, specularIntensity: 0.42, clearcoat: 0.68, clearcoatRoughness: 0.19 });
   material.userData.dilation = { value: 1 };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { eyeCentre: { value: blenderToThree(iris.centre) }, eyeAxis: { value: blenderToThree(iris.axis).normalize() },
@@ -270,12 +277,17 @@ function eyeMaterial(map, iris) {
       float eyeAngle = degrees(acos(clamp(dot(normalize(vEyeLocal - eyeCentre), eyeAxis), -1.0, 1.0)));
       float pupil = min(14.0, eyePupil * dilation);
       float shine = smoothstep(0.32, 0.66, min(diffuseColor.g, diffuseColor.b));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.01, 0.01), (1.0 - shine) * (1.0 - smoothstep(pupil - 0.5, pupil + 0.5, eyeAngle)));`);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.002, 0.004, 0.006), (1.0 - shine) * (1.0 - smoothstep(pupil - 0.7, pupil + 0.7, eyeAngle)));
+      totalEmissiveRadiance *= diffuseColor.rgb;`).replace("#include <opaque_fragment>", `
+      vec3 lens = normalize(vViewPosition);
+      float glint = saturate(dot(normal, normalize(lens + vec3(-.25, .26, -.05))));
+      outgoingLight += vec3(.92, .96, 1.) * (pow(glint, 410.) * .79 + pow(glint, 78.) * .09);
+      #include <opaque_fragment>`);
   };
   return material;
 }
 
-const GAZE = { yaw: 23, pitch: 16, camera: 55, speed: 18, saccade: [0.35, 2.4], wander: [5, 3], blink: [2.2, 5.5], close: 0.06, shut: 0.045, open: 0.15 };
+const GAZE = { yaw: 15, pitch: 12, camera: 48, speed: 24, saccade: [0.55, 1.95], wander: [3.8, 2.2], blink: [2.4, 5.5], close: 0.07, shut: 0.045, open: 0.17 };
 const MOODS = ["joy", "anger", "sadness", "surprise", "doubt"];
 const MOOD_PRESETS = {
   Neutral: {}, Happy: { joy: 1 }, "Shy joy": { joy: 0.7, doubt: 0.75 }, Rage: { anger: 1, surprise: 0.15 }, Sad: { sadness: 0.9 },
@@ -288,11 +300,16 @@ class Face {
     this.model = model;
     this.meshes = meshes;
     this.eyes = eyes;
+    this.curves = { Press: 0, Squint: 0, Flare: 0 };
     this.head = model.getObjectByName("head");
     this.clavicles = ["clavicle_l", "clavicle_r"].map((name) => model.getObjectByName(name));
     this.chest = model.getObjectByName("spine_03");
     this.bones = ["eye_l", "eye_r"].map((name) => model.getObjectByName(name));
     this.eyeRest = this.bones.map(bone => bone.quaternion.clone());
+    this.forward = new THREE.Vector3(0, 1, 0).applyQuaternion(this.eyeRest[0]);
+    this.eyeFrame = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.forward);
+    this.toEyeFrame = this.eyeFrame.clone().invert();
+    this.eyesAt = this.bones[0].position.clone().lerp(this.bones[1].position, 0.5);
     this.convergence = 0;
     this.lids = eyes.map((eye) => {
       const side = eye.name.endsWith("L") ? "l" : "r";
@@ -305,7 +322,7 @@ class Face {
     this.blinkStart = -1;
     this.saccadeAt = 0;
     this.averted = 0;
-    this.twitch = { at: 3, start: -1, target: "Smile", amount: 0 };
+    this.accentAt = 1.6;
     this.breath = 0;
     this.wander = new THREE.Vector2();
     this.direction = new THREE.Vector3(0, 0, 1);
@@ -316,11 +333,22 @@ class Face {
     return mesh.morphTargetInfluences[mesh.morphTargetDictionary[name]];
   }
 
-  add(name, value) {
+  set(name, value) {
     for (const mesh of this.meshes) {
       const index = mesh.morphTargetDictionary[name];
-      if (index !== undefined) mesh.morphTargetInfluences[index] = THREE.MathUtils.clamp(mesh.morphTargetInfluences[index] + value, 0, 1);
+      if (index !== undefined) mesh.morphTargetInfluences[index] = THREE.MathUtils.clamp(value, 0, 1);
     }
+  }
+
+  restoreCurves() {
+    for (const [name, value] of Object.entries(this.curves)) this.set(name, value);
+  }
+
+  shape() {
+    const base = Number(fullness.defaultValue);
+    const balance = fullness.valueAsNumber - base;
+    this.set("Lean", -balance / (base - Number(fullness.min)));
+    this.set("Round", balance / (Number(fullness.max) - base));
   }
 
   rotate(bone, axis, angle) {
@@ -343,13 +371,13 @@ class Face {
   }
 
   update(dt) {
+    this.shape();
     this.time += dt;
     const random = (range) => range[0] + Math.random() * (range[1] - range[0]);
     for (const name of MOODS) this.mood[name] += (settings.mood[name] - this.mood[name]) * (1 - Math.exp(-2.5 * dt));
     const m = this.mood;
     const inhale = this.breathe(dt);
-    const eyesAt = this.bones[0].position.clone().lerp(this.bones[1].position, 0.5);
-    const toCamera = this.head.worldToLocal(camera.position.clone()).sub(eyesAt);
+    const toCamera = this.head.worldToLocal(camera.position.clone()).sub(this.eyesAt).applyQuaternion(this.toEyeFrame);
     const distance = toCamera.length();
     toCamera.normalize();
     const angle = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(toCamera.z, -1, 1)));
@@ -360,23 +388,20 @@ class Face {
       if (Math.random() < 0.35 * m.doubt + 0.15 * m.sadness) this.averted = this.time + random([0.7, 1.8]);
     }
     const away = this.time < this.averted;
-    const contact = settings.eyeContact && !away ? 1 - THREE.MathUtils.smoothstep(angle, GAZE.yaw, GAZE.camera) : 0;
-    const aim = new THREE.Vector3(away ? 0.35 * Math.sign(this.wander.x || 1) : 0, -0.06 - 0.2 * m.sadness - (away ? 0.15 : 0), 1).normalize().lerp(toCamera, contact).normalize();
-    const jitter = 1 - 0.8 * contact;
-    let yaw = THREE.MathUtils.radToDeg(Math.atan2(aim.x, aim.z)) + this.wander.x * jitter;
-    let pitch = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(aim.y, -1, 1))) + this.wander.y * jitter;
-    yaw = THREE.MathUtils.clamp(yaw, -GAZE.yaw, GAZE.yaw);
-    pitch = THREE.MathUtils.clamp(pitch, -GAZE.pitch, GAZE.pitch);
-    const target = new THREE.Vector3(Math.sin(THREE.MathUtils.degToRad(yaw)) * Math.cos(THREE.MathUtils.degToRad(pitch)), Math.sin(THREE.MathUtils.degToRad(pitch)),
-      Math.cos(THREE.MathUtils.degToRad(yaw)) * Math.cos(THREE.MathUtils.degToRad(pitch)));
+    const { radToDeg, degToRad, smoothstep, lerp, clamp } = THREE.MathUtils;
+    const contact = settings.eyeContact && !away ? 1 - smoothstep(angle, GAZE.yaw, GAZE.camera) : 0;
+    const jitter = 1 - 0.82 * contact;
+    const aim = (free, angle, limit, wander) => degToRad(clamp(lerp(free, clamp(radToDeg(angle), -limit, limit), contact) + wander * jitter, -limit, limit));
+    const yaw = aim(away ? 10 * Math.sign(this.wander.x) : 0, Math.atan2(toCamera.x, toCamera.z), GAZE.yaw, this.wander.x);
+    const pitch = aim(-1 - 7 * m.sadness - (away ? 5 : 0), Math.asin(clamp(toCamera.y, -1, 1)), GAZE.pitch, this.wander.y);
+    const target = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     const settle = 1 - Math.exp(-GAZE.speed * dt);
     this.direction.lerp(target, settle).normalize();
-    this.convergence = THREE.MathUtils.lerp(this.convergence, contact / Math.max(distance, 0.3), settle);
+    this.convergence = lerp(this.convergence, contact / Math.max(distance, 0.85), settle);
+    const focus = this.direction.clone().applyQuaternion(this.eyeFrame);
     for (const [i, bone] of this.bones.entries()) {
-      const rest = this.eyeRest[i];
-      const forward = new THREE.Vector3(0, 1, 0).applyQuaternion(rest);
-      const gaze = eyesAt.clone().sub(bone.position).multiplyScalar(this.convergence).add(this.direction).normalize();
-      bone.quaternion.setFromUnitVectors(forward, gaze).multiply(rest);
+      const gaze = this.eyesAt.clone().sub(bone.position).multiplyScalar(this.convergence).add(focus).normalize();
+      bone.quaternion.setFromUnitVectors(this.forward, gaze).multiply(this.eyeRest[i]);
       bone.updateMatrixWorld(true);
     }
     const pace = 1 + 0.5 * m.sadness;
@@ -384,65 +409,67 @@ class Face {
     let blink = 0;
     if (this.blinkStart >= 0) {
       const t = this.time - this.blinkStart, close = GAZE.close * pace, open = GAZE.open * pace;
-      blink = t < close ? t / close : THREE.MathUtils.clamp(1 - (t - close - GAZE.shut) / open, 0, 1);
+      blink = smoothstep(t, 0, close) - smoothstep(t, close + GAZE.shut, close + GAZE.shut + open);
       if (t > close + GAZE.shut + open) {
         this.blinkStart = -1;
         const interval = random(GAZE.blink) * (1 + 0.8 * m.anger) / (1 + 1.2 * m.doubt);
         this.blinkAt = this.time + (Math.random() < 0.15 + 0.2 * m.doubt ? 0.25 : interval);
       }
     }
-    if (this.time > this.twitch.at && this.twitch.start < 0) {
-      this.twitch.start = this.time;
-      this.twitch.target = ["BrowUpL", "BrowUpR", "Smile", "Press", "BrowDown", "Squint"][Math.floor(Math.random() * 6)];
-      this.twitch.amount = 0.15 + 0.25 * m.doubt + 0.15 * m.anger;
-    }
-    let twitch = 0;
-    if (this.twitch.start >= 0) {
-      const t = (this.time - this.twitch.start) / 0.4;
-      twitch = t < 1 ? Math.sin(Math.PI * t) * this.twitch.amount : 0;
-      if (t >= 1) {
-        this.twitch.start = -1;
-        this.twitch.at = this.time + random([3, 8]) / (0.4 + m.doubt + m.anger);
-      }
-    }
+    const t = this.time - this.accentAt;
+    if (t > 1.2) this.accentAt = this.time + random([2.4, 6]) / (1 + m.doubt + m.anger);
+    const accent = (delay) => smoothstep(t - delay, 0, 0.28) - smoothstep(t - delay, 0.31, 0.93);
+    const idle = actions.Idle.isRunning() ? actions.Idle.getEffectiveWeight() : 0;
+    for (const name of Object.keys(this.curves)) this.curves[name] = this.weight(name);
+    const drive = 1 - 0.8 * idle;
+    const effort = this.curves.Press * drive;
+    const calm = (1 - Math.max(m.anger, m.sadness, m.surprise, m.doubt)) * (1 - effort);
     const flicker = Math.max(0, wave(this.time * 3.1, 1.3)) * m.doubt;
-    const restLid = THREE.MathUtils.clamp(0.22 * m.sadness + 0.2 * Math.max(0, -pitch / GAZE.pitch) - 0.12 * Math.max(0, pitch / GAZE.pitch) - 0.08 * m.surprise, -0.15, 1);
-    const lid = THREE.MathUtils.lerp(restLid, 1, blink);
+    const warmth = calm * (0.14 + 0.035 * wave(this.time * 1.45, 0.6) + 0.12 * accent(0.15));
+    const smile = warmth * (1 - m.joy) + m.joy * (0.72 - 0.26 * m.doubt + 0.22 * flicker);
+    const elevation = radToDeg(Math.asin(this.direction.y)) / GAZE.pitch;
+    const restLid = 0.076 + 0.18 * m.sadness - elevation * (elevation > 0 ? 0.14 : 0.19) - 0.13 * m.surprise;
+    const lid = lerp(restLid, 1, blink);
+    const cheek = lerp(0.15 * smile + 0.05 * m.anger, 1, blink);
     const lateral = this.bones[0].getWorldPosition(new THREE.Vector3()).sub(this.bones[1].getWorldPosition(new THREE.Vector3())).normalize();
     for (const { upper, lower, rest, angles } of this.lids) {
       upper.quaternion.copy(rest[0]);
       lower.quaternion.copy(rest[1]);
       this.rotate(upper, lateral, lid * angles[0]);
-      this.rotate(lower, lateral, -Math.max(0, lid) * angles[1]);
+      this.rotate(lower, lateral, -cheek * angles[1]);
       upper.updateMatrixWorld(true);
       lower.updateMatrixWorld(true);
     }
     const expression = {
-      Smile: 0.85 * m.joy * (1 - 0.4 * m.doubt) + 0.35 * m.joy * flicker,
-      Crinkle: 0.7 * m.joy,
+      Smile: smile,
+      Crinkle: 0.94 * smile + 0.07 * accent(0.08) * calm,
       Frown: Math.max(0, 0.6 * m.sadness + 0.25 * m.anger - 0.7 * m.joy),
-      BrowDown: 0.95 * m.anger,
+      BrowDown: (0.85 + 0.12 * accent(0)) * m.anger,
       BrowSad: 0.9 * m.sadness + 0.25 * m.doubt,
-      BrowUpL: 0.12 * m.joy + 0.9 * m.surprise + m.doubt * (0.35 + 0.15 * wave(this.time * 0.6, 3)),
-      BrowUpR: 0.12 * m.joy + 0.9 * m.surprise + 0.08 * m.doubt,
-      Press: 0.25 * m.anger + 0.18 * m.doubt * Math.max(0, wave(this.time * 1.7, 5)),
-      Squint: 0.3 * m.anger + 0.1 * m.joy,
-      Flare: (0.2 + 0.6 * m.anger + 0.25 * m.surprise) * inhale,
+      BrowUpL: calm * (0.11 + 0.14 * accent(0)) + 0.1 * m.joy + 0.9 * m.surprise + m.doubt * (0.35 + 0.18 * accent(0)),
+      BrowUpR: calm * (0.025 + 0.04 * accent(0.04)) + 0.1 * m.joy + 0.9 * m.surprise + 0.08 * m.doubt,
+      Press: effort * (1 - 0.5 * smile) + 0.25 * m.anger + 0.18 * m.doubt * Math.max(0, wave(this.time * 1.7, 5)),
+      Squint: (this.curves.Squint * drive + 0.3 * m.anger + 0.19 * smile) * (1 - blink),
+      Flare: this.curves.Flare * drive + (0.2 + 0.6 * m.anger + 0.25 * m.surprise) * inhale,
     };
-    expression[this.twitch.target] += twitch;
-    for (const [name, value] of Object.entries(expression)) this.add(name, value);
-    const effort = this.weight("Press");
+    for (const [name, value] of Object.entries(expression)) this.set(name, value);
     const dilation = 1 + 0.3 * effort + 0.25 * m.surprise + 0.12 * m.anger + 0.06 * m.joy + 0.04 * Math.sin(this.time * 0.7) + 0.025 * Math.sin(this.time * 1.9 + 1.3);
     for (const eye of this.eyes) eye.material.userData.dilation.value = dilation;
   }
 }
 
 function skinMaterial(map) {
-  const material = new THREE.MeshPhysicalMaterial({ map, roughness: 0.8, specularIntensity: 0.22, sheen: 0.08, sheenRoughness: 0.72,
+  const material = new THREE.MeshPhysicalMaterial({ map, roughness: 0.8, specularIntensity: 0.31, sheen: 0.08, sheenRoughness: 0.72,
     sheenColor: new THREE.Color(0xffb08f) });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.scatter = { get value() { return settings.scatter; } };
-    shader.fragmentShader = "uniform float scatter;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
+    shader.vertexShader = "varying float complexion;\n" + shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      complexion = smoothstep(1.59, 1.67, position.y);`);
+    shader.fragmentShader = "uniform float scatter; varying float complexion;\n" + shader.fragmentShader
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+      float lip = smoothstep(.60, .85, diffuseColor.b / max(diffuseColor.g, .01)) * smoothstep(.1, .32, diffuseColor.r);
+      roughnessFactor = mix(roughnessFactor, .59 - .18 * lip, complexion);`)
+      .replace("#include <opaque_fragment>", `
       float facing = saturate(dot(normal, normalize(vViewPosition)));
       vec3 bleed = diffuseColor.rgb * vec3(1.0, 0.38, 0.24);
       outgoingLight += bleed * scatter * (0.55 * pow(1.0 - facing, 2.5) + 0.12 * (1.0 - facing));
@@ -479,16 +506,22 @@ resize();
 
 const scratch = { a: new THREE.Vector3() };
 
-const GARMENTS = ["Breastband", "Panties", "Top", "Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers", "Helmet", "Axe"];
-const fieldKit = ["Bottom", "Belt", "Skirt", "Mantle", "Boots", "Bracers"];
-const OUTFITS = { Nude: [], Underwear: ["Breastband", "Panties"], Bikini: ["Top", "Bottom"], Dressed: fieldKit, Warrior: [...fieldKit, "Axe", "Helmet"] };
+const fieldKit = ["Bottom", "Boots", "Bracers"];
+const layers = ["Belt", "Skirt", "Mantle"];
+const dressed = [...fieldKit, ...layers];
+const OUTFITS = {
+  Nude: [], Underwear: ["Breastband", "Panties"], Bikini: ["Top", "Bottom"],
+  Classic: [...fieldKit, ...layers.map(name => "Classic" + name)], Dressed: dressed, Warrior: [...dressed, "Axe", "Helmet"],
+};
+const GARMENTS = [...new Set(Object.values(OUTFITS).flat())];
 
 
 const TUCK = 0.4;
 const CROWN_SECTORS = [24, 8];
 const CROWN_MARGIN = 0.012;
-const HIDING = ["Breastband", "Panties", "Top", "Bottom", "Belt", "Mantle", "Boots", "Bracers"];
+const HIDING = GARMENTS.filter(name => !/Skirt$|Helmet|Axe/.test(name));
 const worn = {};
+const inTunic = () => worn.Mantle || worn.ClassicMantle;
 
 class Crown {
   constructor(mesh, helmet) {
@@ -634,7 +667,13 @@ new GLTFLoader().load(MODEL, (gltf) => {
         o.material = skinMaterial(o.material.map);
       }
       if (o.name.startsWith("Eye")) o.material = eyeMaterial(o.material.map, JSON.parse(o.userData.iris));
-      if (o.name.startsWith("Hair")) hair = o;
+      if (o.name.startsWith("Hair")) {
+        hair = o;
+        hair.material = new THREE.MeshPhysicalMaterial({
+          map: o.material.map, side: o.material.side, roughness: 0.58, specularIntensity: 0.24,
+          sheen: 0.29, sheenColor: new THREE.Color(0xffb378), sheenRoughness: 0.56,
+        });
+      }
       if (o.name.startsWith("Eye")) eyes.push(o);
       const garment = GARMENTS.find((g) => o.name.startsWith(g));
       if (garment) {
@@ -643,6 +682,16 @@ new GLTFLoader().load(MODEL, (gltf) => {
       }
     }
   });
+  const fabrics = new Set(layers.flatMap(name => garments[name].map(mesh => mesh.material)));
+  for (const fabric of fabrics) {
+    patch(fabric, "patina", shader => {
+      shader.fragmentShader = shader.fragmentShader.replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+        float brass = smoothstep(.16, .45, diffuseColor.r - diffuseColor.b) * smoothstep(.07, .19, diffuseColor.g - diffuseColor.b);
+        float leather = smoothstep(.012, .075, diffuseColor.r - diffuseColor.g) * (1. - smoothstep(.09, .24, diffuseColor.g));
+        roughnessFactor = mix(roughnessFactor - leather * .16, .31, brass);
+        metalnessFactor = .46 * brass;`);
+    });
+  }
   const skeleton = model.getObjectByName("Armature");
   groundFeet(body.skeleton);
   const reset = snapshotPose();
@@ -672,7 +721,7 @@ new GLTFLoader().load(MODEL, (gltf) => {
   const chips = document.getElementById("garments");
   for (const name of GARMENTS.filter((g) => garments[g])) {
     const button = document.createElement("button");
-    button.textContent = name === "Mantle" ? "Tunic" : name;
+    button.textContent = name.replace("Classic", "Classic ").replace("Mantle", "Tunic");
     button.dataset.garment = name;
     button.onclick = () => wear(name, !button.classList.contains("on"));
     chips.append(button);
@@ -703,8 +752,8 @@ function wear(name, on) {
   }
   for (const button of document.querySelectorAll("#garments button")) if (button.dataset.garment === name) button.classList.toggle("on", on);
   const change = document.getElementById("change");
-  change.textContent = worn.Mantle ? "Bikini" : "Dress";
-  change.setAttribute("aria-pressed", Boolean(worn.Mantle));
+  change.textContent = inTunic() ? "Bikini" : "Dress";
+  change.setAttribute("aria-pressed", Boolean(inTunic()));
   for (const button of document.querySelectorAll("#outfits button")) {
     const pieces = OUTFITS[button.textContent];
     button.classList.toggle("on", Object.keys(garments).every(g => Boolean(worn[g]) === pieces.includes(g)));
@@ -714,9 +763,10 @@ function wear(name, on) {
 function dress(outfit) {
   for (const name of Object.keys(garments)) wear(name, OUTFITS[outfit].includes(name));
 }
-document.getElementById("change").onclick = () => dress(worn.Mantle ? "Bikini" : "Dressed");
+document.getElementById("change").onclick = () => dress(inTunic() ? "Bikini" : "Dressed");
 
 function simulate(dt) {
+  face.restoreCurves();
   mixer.update(dt * settings.speed);
   model.updateMatrixWorld(true);
   face.update(dt * settings.speed);
@@ -756,10 +806,26 @@ function showTab(name) {
   for (const section of document.querySelectorAll("#panel section")) section.classList.toggle("on", section.dataset.tab === name);
   try { localStorage.setItem("jiggle-lab-tab", name); } catch {}
 }
-for (const button of tabs) button.onclick = () => showTab(button.dataset.tab);
+for (const button of tabs) button.onclick = () => {
+  showTab(button.dataset.tab);
+  if (button.dataset.tab === "face") setCamera("Face");
+};
 let savedTab = "motion";
 try { savedTab = localStorage.getItem("jiggle-lab-tab") || "motion"; } catch {}
 showTab(savedTab);
+
+const fullness = document.getElementById("fullness");
+const fullnessLabel = document.querySelector("output[for=fullness]");
+fullness.oninput = () => {
+  fullnessLabel.value = fullness.value;
+  face.shape();
+};
+for (const [id, value] of [["lean", fullness.min], ["natural", fullness.defaultValue], ["round", fullness.max]]) {
+  document.getElementById(id).onclick = () => {
+    fullness.value = value;
+    fullness.oninput();
+  };
+}
 
 const moodInputs = Object.fromEntries(MOODS.map((name) => [name, document.getElementById(`mood-${name}`)]));
 function setMood(values) {
@@ -865,6 +931,7 @@ function compare(id) {
       flesh.morph.array.set(offsets);
       flesh.morph.needsUpdate = true;
       setStudio(inStudio);
+      lightPortrait(portrait.checked);
       camera.copy(saved);
       controls.target.copy(target);
       controls.enabled = true;
@@ -874,6 +941,7 @@ function compare(id) {
     };
     document.body.classList.add("comparing");
     setStudio(true);
+    lightPortrait(false);
     dress("Bikini");
     hair.visible = true;
     controls.enabled = false;
@@ -881,6 +949,7 @@ function compare(id) {
     flesh.morph.needsUpdate = true;
   }
   bindPose();
+  face.shape();
   referencePose(body, views[id], camera, controls);
   document.getElementById("art").src = window.assets ? window.assets[id] : views[id].image;
   for (const button of document.querySelectorAll("[data-view]")) button.classList.toggle("on", button.dataset.view === id);

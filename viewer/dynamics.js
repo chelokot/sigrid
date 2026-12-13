@@ -356,6 +356,8 @@ class HemDriver {
       }
     }
     this.center.copy(goal);
+    const height = this.thigh.bone.matrixWorld.elements[13] - goal.y;
+    this.lift = strength * (1 - THREE.MathUtils.smoothstep(height / this.thigh.length, 0, 0.34));
     this.display.copy(this.offset).multiplyScalar(strength);
     this.display.y *= 0.3;
     saturate(this.display, 0.038);
@@ -364,11 +366,32 @@ class HemDriver {
 
 class Contact extends Deformer {
   constructor(mesh, colliders, hem) {
-    super(mesh, colliders, () => true, { torso: false, scale: 1, margin: PUSH_MARGIN });
+    super(mesh, colliders, () => true, { torso: false, scale: 1, margin: hem ? 0.017 : PUSH_MARGIN });
     this.hem = hem;
     if (hem) {
-      this.side = Float32Array.from(this.active, (_, n) => THREE.MathUtils.smoothstep(this.bind[3 * n], -0.11, 0.11));
+      for (const pusher of this.pushers) pusher.exempt.fill(0);
+      this.side = Float32Array.from(this.active, (_, n) => THREE.MathUtils.smoothstep(this.bind[3 * n], -0.15, 0.15));
       this.flex = Float32Array.from(this.active, (_, n) => THREE.MathUtils.smoothstep(hem.top - this.bind[3 * n + 1], 0.075, 0.335));
+      this.flank = Float32Array.from(this.active, (_, n) => THREE.MathUtils.smoothstep(Math.abs(this.bind[3 * n]), 0.1, 0.21));
+      const indices = mesh.geometry.index.array;
+      this.start = Int32Array.from(indices, i => 3 * this.slot[this.master[i]]);
+      this.end = Int32Array.from(this.start, (_, i) => this.start[i % 3 === 2 ? i - 2 : i + 1]);
+      this.limit = Float32Array.from(this.start, (a, i) => 1.32 * scratch.a.fromArray(this.bind, a).distanceTo(scratch.b.fromArray(this.bind, this.end[i])));
+    }
+  }
+
+  tension() {
+    const base = this.skinned, d = this.contact;
+    for (let i = 0; i < this.start.length; i++) {
+      const a = this.start[i], b = this.end[i], limit = this.limit[i];
+      const x = base[b] + d[b] - base[a] - d[a];
+      const y = base[b + 1] + d[b + 1] - base[a + 1] - d[a + 1];
+      const z = base[b + 2] + d[b + 2] - base[a + 2] - d[a + 2];
+      const squared = x * x + y * y + z * z;
+      if (squared <= limit * limit) continue;
+      const correction = 0.5 * (1 - limit / Math.sqrt(squared));
+      d[a] += x * correction; d[a + 1] += y * correction; d[a + 2] += z * correction;
+      d[b] -= x * correction; d[b + 1] -= y * correction; d[b + 2] -= z * correction;
     }
   }
 
@@ -379,6 +402,8 @@ class Contact extends Deformer {
       const center = scratch.a.lerpVectors(right.center, left.center, this.side[n]);
       const radial = scratch.b.fromArray(this.skinned, 3 * n).sub(center).normalize();
       const delta = scratch.c.lerpVectors(right.display, left.display, this.side[n]);
+      const lift = this.flank[n] * THREE.MathUtils.lerp(right.lift, left.lift, this.side[n]);
+      delta.y -= 0.039 * lift;
       delta.addScaledVector(radial, Math.max(0, -delta.dot(radial) - 0.004));
       delta.multiplyScalar(this.flex[n]).toArray(this.contact, 3 * n);
     }
@@ -390,6 +415,7 @@ class Contact extends Deformer {
     this.skin();
     if (this.hem) this.drape();
     this.push();
+    if (this.hem) for (let pass = 0; pass < 2; pass++) this.tension();
     this.write(this.contact);
   }
 }
@@ -595,7 +621,8 @@ export function createDynamics({ model, scene, settings, body, garments }) {
     right: new HemDriver(colliders.find((c) => c.bone.name === "thigh_r")),
     top: Math.max(...garments.Skirt.map((mesh) => mesh.geometry.boundingBox.max.y)),
   };
-  const contacts = ["Belt", "Skirt", "Mantle"].flatMap((name) => garments[name].map((mesh) => new Contact(mesh, colliders, name === "Skirt" ? hem : null)));
+  const contacts = Object.entries(garments).filter(([name]) => /(Belt|Skirt|Mantle)$/.test(name))
+    .flatMap(([name, meshes]) => meshes.map(mesh => new Contact(mesh, colliders, name.endsWith("Skirt") ? hem : null)));
   model.updateMatrixWorld(true);
   for (const spring of springs) {
     spring.chained = Boolean(byName[spring.bone.parent.name]);

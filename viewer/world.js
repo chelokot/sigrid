@@ -13,9 +13,9 @@ const FIRE = new THREE.Vector3(-5.2, 0, 4.2);
 const MIRROR = { x: 2.5, z: -2.3, width: 1.1, height: 2.0 };
 const RUNE = { x: -2.6, z: -2.2 };
 const COLORS = {
-  grass: 0x3d5133, moss: 0x726534, slope: 0x3a4242, dirt: 0x725031, stone: 0x585352, granite: 0x3c4041, lichen: 0x4d5a37, bark: 0x2d1f1b, birch: 0xa99982,
+  grass: 0x17342d, moss: 0x67512a, slope: 0x2a2330, dirt: 0x553320, stone: 0x403640, granite: 0x343137, lichen: 0x253d2b, bark: 0x2d1f1b, birch: 0xa99982,
   needles: [0x102f2f, 0x193e36, 0x2d513d], leaves: [0x9f4f1b, 0xc48120, 0x97832a], wood: 0x462419, plank: 0x6b3e22, thatch: 0x7c5c2c, door: 0x311d17, iron: 0x26282a,
-  flame: 0xffa040, blade: [0x193822, 0xbb9f41], flowers: [0xffcf4b, 0xf29285, 0xb7a3de, 0xf2efe6],
+  flame: 0xffa040, blade: [0x0d231f, 0xd5a343], flowers: [0xf8a641, 0xe45780, 0x997de7, 0xffdfbb],
 };
 
 function seeded(seed) {
@@ -160,10 +160,10 @@ function plaza(random, height, parts) {
       const slab = new THREE.ExtrudeGeometry(shape, { depth: 0.1 + 0.03 * random(), bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.025, bevelSegments: 1 });
       slab.rotateX(Math.PI / 2);
       place(slab, { y: -0.02 });
-      parts.push(paint(slab, new THREE.Color(0x424041).multiplyScalar(0.75 + 0.45 * random()), random, 0.065));
+      parts.push(paint(slab, new THREE.Color(0x282630).multiplyScalar(0.75 + 0.45 * random()), random, 0.065));
     }
   }
-  parts.push(inlay(etching, 0.024, 0x9d6c36).rotateX(-Math.PI / 2));
+  parts.push(inlay(etching, 0.024, 0xcc7130).rotateX(-Math.PI / 2));
   for (let s = 0.02; s < 0.99; s += 0.028) {
     const point = PATH.getPointAt(s), tangent = PATH.getTangentAt(s);
     const offset = (random() - 0.5) * 0.7, side = new THREE.Vector3(-tangent.z, 0, tangent.x);
@@ -241,6 +241,52 @@ function rock(random, size, x, y, z) {
     if (normal.y > 0.7 && random() < 0.7) for (let k = 0; k < 3; k++) color.setXYZ(i + k, moss.r, moss.g, moss.b);
   }
   return g;
+}
+
+function shingle(random, height, parts) {
+  for (let i = 0; i < 76; i++) {
+    const cx = random() * 48 - 24;
+    let high = 6, low = 32;
+    for (let k = 0; k < 9; k++) {
+      const z = (high + low) / 2;
+      if (height(cx, z) > SEA + 0.045) high = z;
+      else low = z;
+    }
+    const size = 0.045 + random() ** 3 * (Math.abs(cx) > 5 ? 0.26 : 0.08);
+    for (let k = 0; k < 6; k++) {
+      const x = cx + (random() - 0.5) * 1.6, z = low + (random() - 0.5) * 1.94;
+      const stone = rock(random, size * (0.36 + random() * 0.65), x, height(x, z) - 0.015, z);
+      parts.push(stone);
+    }
+  }
+}
+
+function islands(random) {
+  const parts = [];
+  for (const [x, z, width, scale] of [[-32.5, 37, 16, 1.65], [-22, 42, 4.2, 0.97], [-6.4, 57, 4.8, 0.54], [7, 53, 7.3, 0.76], [35, 40, 13, 1.5]]) {
+    for (let k = 0; k < 18; k++) {
+      const u = (k + random()) / 9 - 1;
+      const cx = x + width * u, cz = z + (random() - 0.5) * scale * 5;
+      const size = scale * (0.25 + (0.8 + random() * 1.3) * (1 - u * u));
+      const stone = rock(random, size, cx, SEA - size * 0.23, cz);
+      parts.push(stone);
+      if (size < scale || random() < 0.18) continue;
+      stone.computeBoundingBox();
+      const tree = pine(random).geometry;
+      const s = scale * (0.17 + 0.45 * random());
+      parts.push(place(tree, { x: cx, y: stone.boundingBox.max.y - size * 0.46, z: cz, sx: s * 0.82, sy: s, sz: s * 0.82, ry: random() * 6.28, rz: random() * 0.16 - 0.06 }));
+    }
+  }
+  const geometry = mergeGeometries(parts);
+  const { position, color, normal } = geometry.attributes;
+  const shade = new THREE.Color(), haze = new THREE.Color(0x7d5065);
+  for (let i = 0; i < position.count; i++) {
+    const distance = THREE.MathUtils.smoothstep(position.getZ(i), 40, 64);
+    const rim = Math.max(0, normal.getZ(i) * 0.75 - normal.getX(i) * 0.41);
+    shade.fromBufferAttribute(color, i).multiplyScalar(0.59 + rim).lerp(haze, distance * 0.47);
+    color.setXYZ(i, shade.r + 0.082 * rim ** 4, shade.g + 0.008, shade.b + 0.034);
+  }
+  return geometry;
 }
 
 function longship(random) {
@@ -485,12 +531,27 @@ function mirror(random, parts, colliders, group) {
   return () => frameNow++;
 }
 
+function heather(random) {
+  const parts = [];
+  for (let k = 0; k < 4; k++) {
+    const h = 0.27 + random() * 0.18, x = 0.085 * Math.cos(2.4 * k), z = 0.085 * Math.sin(2.4 * k);
+    const stem = new THREE.CylinderGeometry(0.003, 0.006, h, 3, 1, true);
+    parts.push(paint(stem.translate(x, h / 2, z), 0x404c32, random));
+    for (let i = 0; i < 5; i++) {
+      const bud = new THREE.OctahedronGeometry(0.027 - i * 0.003);
+      bud.scale(1, 1.36, 1).translate(x + 0.012 * Math.cos(i * 2.4), h - i * 0.028, z + 0.012 * Math.sin(i * 2.4));
+      parts.push(paint(bud, new THREE.Color().setScalar(1.65 - i * 0.29), random, 0.26));
+    }
+  }
+  return mergeGeometries(parts);
+}
+
 function grass(random, height, blocked) {
   const blades = [], shades = [];
   const [root, tip] = COLORS.blade.map((c) => new THREE.Color(c));
-  for (let k = 0; k < 5; k++) {
-    const a = (k / 5) * Math.PI * 2 + random(), lean = 0.07 + random() * 0.1, tall = 0.14 + random() * 0.17, w = 0.033;
-    const cx = Math.cos(a) * 0.05, cz = Math.sin(a) * 0.05, tx = Math.cos(a) * lean, tz = Math.sin(a) * lean;
+  for (let k = 0; k < 10; k++) {
+    const a = k * 2.4 + random(), lean = 0.03 + random() * 0.15, tall = 0.12 + random() * 0.2, w = 0.009 + random() * 0.012;
+    const cx = Math.cos(a) * 0.08, cz = Math.sin(a) * 0.08, tx = Math.cos(a) * lean, tz = Math.sin(a) * lean;
     blades.push(cx - Math.sin(a) * w, 0, cz + Math.cos(a) * w, cx + Math.sin(a) * w, 0, cz - Math.cos(a) * w, cx + tx, tall, cz + tz);
     shades.push(root.r, root.g, root.b, root.r, root.g, root.b, tip.r, tip.g, tip.b);
   }
@@ -504,25 +565,38 @@ function grass(random, height, blocked) {
     shader.uniforms.time = time;
     shader.vertexShader = "uniform float time;\n" + shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
       vec2 root = instanceMatrix[3].xz;
-      float gust = sin(time * 1.6 + root.x * 0.45 + root.y * 0.3) + 0.5 * sin(time * 2.9 + root.x * 1.3);
-      transformed.xz += vec2(0.7, 0.4) * gust * 0.06 * position.y / 0.3;`);
+      float gust = sin(time * 1.6 + root.x * 0.73 + root.y * 0.56) + 0.5 * sin(time * 2.9 + root.x * 1.3);
+      transformed.xz -= vec2(0.75, 0.26) * (gust + 0.75) * 0.06 * pow(max(0.0, position.y / 0.3), 1.5);`);
   };
-  const count = 14800, mesh = new THREE.InstancedMesh(geometry, material, count), matrix = new THREE.Matrix4(), color = new THREE.Color();
+  const count = 18300, mesh = new THREE.InstancedMesh(geometry, material, count), matrix = new THREE.Matrix4(), color = new THREE.Color();
   const flowers = COLORS.flowers.map((c) => new THREE.Color(c));
+  const stems = heather(random), patches = [];
   let placed = 0;
   while (placed < count) {
-    const a = random() * Math.PI * 2, r = PLAZA + 0.25 + random() ** 0.78 * (BOUNDS + 3 - PLAZA);
+    const a = random() * Math.PI * 2, r = PLAZA + 0.17 + random() ** 1.22 * (BOUNDS + 3 - PLAZA);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (blocked(x, z) || random() > THREE.MathUtils.smoothstep(r, PLAZA, PLAZA + 3)) continue;
     const size = 0.65 + random() * 0.68 + 0.21 * Math.sin(x * 2.7 + Math.sin(z * 0.5) * 2) * Math.cos(z * 0.88);
     matrix.compose(new THREE.Vector3(x, height(x, z) - 0.02, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), random() * 6.28), new THREE.Vector3(size, size * (0.8 + random() * 0.5), size));
     mesh.setMatrixAt(placed, matrix);
     const gold = 0.54 + 0.46 * Math.cos(x * 0.66 + 1.8 * Math.sin(z));
-    mesh.setColorAt(placed, random() < 0.025 ? flowers[Math.floor(random() * flowers.length)] : color.setRGB(0.3 + gold, 0.7 + 0.45 * random(), 0.8 - gold * 0.58));
+    mesh.setColorAt(placed, color.setRGB(0.17 + gold, 0.69 + 0.4 * random(), 0.8 - gold * 0.58));
+    const patch = Math.cos(x * 1.75 + 0.58 * Math.sin(z * 2.44)) * Math.sin(z * 1.87 + x);
+    if (patch > 0.59 && random() < 0.32) {
+      const tint = Math.floor((1 + Math.cos(x * 3 - z * 0.47)) * flowers.length / 2);
+      patches.push([placed, flowers[tint % flowers.length]]);
+    }
     placed++;
   }
+  const blooms = new THREE.InstancedMesh(stems, material, patches.length);
+  patches.forEach(([index, tint], i) => {
+    mesh.getMatrixAt(index, matrix);
+    blooms.setMatrixAt(i, matrix);
+    blooms.setColorAt(i, tint);
+  });
   mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
+  blooms.receiveShadow = true;
+  mesh.add(blooms);
   return { mesh, update: (t) => (time.value = t) };
 }
 
@@ -536,6 +610,7 @@ export function createWorld() {
   fence(random, height, parts, colliders);
   menhirs(random, height, parts, colliders);
   const fire = campfire(random, height, parts, colliders, group);
+  shingle(seeded(821), height, parts);
   const tick = mirror(random, parts, colliders, group);
   const clear = (x, z, margin) => Math.hypot(x, z) > PLAZA + margin && pathDistance(x, z) > 0.9 + margin && centre.distanceTo(new THREE.Vector3(x, 0, z)) > 6 + margin && Math.hypot(x - FIRE.x, z - FIRE.z) > 1.3 + margin;
   for (let i = 0; i < 130; i++) {
@@ -561,7 +636,7 @@ export function createWorld() {
   const statics = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 }));
   statics.castShadow = statics.receiveShadow = true;
   const meadow = grass(random, height, (x, z) => height(x, z) < SEA + 0.3 || !clear(x, z, 0.1) || colliders.some((c) => (c.r ? Math.hypot(x - c.x, z - c.z) < c.r * 0.8 : false)));
-  const tide = fjord(group, seeded(137), height, longship(seeded(23)));
+  const tide = fjord(group, seeded(137), height, longship(seeded(23)), islands(seeded(341)));
   group.add(land.mesh, pathRibbon(random, height), statics, meadow.mesh);
   const environment = new THREE.Scene();
   environment.add(sky());

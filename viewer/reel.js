@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { mkdir, writeFile } from "node:fs/promises";
 
@@ -10,9 +11,10 @@ const draft = process.argv[2] === "draft";
 const dir = draft ? "story" : "frames";
 await mkdir(dir, { recursive: true });
 const page = await browser.newPage({ viewport: draft ? { width: 640, height: 480 } : { width: 1440, height: 1080 } });
-page.on("pageerror", (e) => console.error(e.message));
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
 page.on("console", (m) => {
-  if (m.type() === "error") console.error(m.text().slice(0, 200));
+  if (m.type() === "error") errors.push(m.text().slice(0, 200));
 });
 try {
   await page.addInitScript(() => {
@@ -36,6 +38,7 @@ try {
     lab.play("Idle");
     frame(0.93, 1.66, 0.018, 0.49, 1.65);
     for (let i = 0; i < 33; i++) lab.simulate(1 / 60);
+    for (let i = 0; i < 3; i++) lab.render();
     window.shoot = (i, save) => {
       if (i < 78) {
         const k = smooth(i / 78);
@@ -55,25 +58,40 @@ try {
         const k = smooth((i - 300) / 108);
         const rise = Math.exp(-(((i - 345) / 21) ** 2));
         frame(0.82 - 0.96 * k, 1.02 + 0.31 * rise, 0.25 - 0.22 * k, 2.48 + 0.25 * rise, 4.0);
-      } else if (i < 520) {
+      } else if (i < 504) {
         if (i === 408) {
-          lab.dress("Dressed");
-          lab.play("Idle");
-          for (let n = 0; n < 36; n++) lab.simulate(1 / 60);
+          lab.dress("Underwear");
+          lab.play("Squat");
         }
-        const k = smooth((i - 408) / 112);
-        frame(-0.47 + 1.33 * k, 1.45 - 0.53 * k, 0.065 + 0.095 * k, 1.01 + 1.08 * k, 3.8);
-      } else if (i < 640) {
-        if (i === 520) {
+        const k = smooth((i - 408) / 96);
+        const low = Math.sin(k * Math.PI);
+        frame(-0.49 - 1.8 * k, 0.94 - 0.24 * low, 0.28, 2.12 - 0.43 * low, 4.1);
+      } else if (i < 588) {
+        if (i === 504) {
+          lab.dress("Classic");
+          lab.play("Idle");
+          for (let n = 0; n < 44; n++) lab.simulate(1 / 60);
+        }
+        const k = smooth((i - 504) / 84);
+        frame(1.42 - 1.69 * k, 1.7 - 0.085 * k, 0.02, 0.41 + 0.24 * k, 1.55);
+        settings.mood.joy = 0.04 + 0.58 * smooth(Math.min(1, k * 1.65));
+      } else if (i < 732) {
+        if (i === 660) lab.dress("Dressed");
+        const k = smooth((i - 588) / 144);
+        settings.mood.joy = 0.62 * (1 - smooth(Math.min(1, k * 3)));
+        frame(-0.88 + 1.76 * k, 0.94 + 0.35 * Math.sin(k * Math.PI), 0.16, 2.12 - 0.86 * Math.sin(k * Math.PI), 3.8);
+      } else if (i < 892) {
+        if (i === 732) {
           lab.play("Run");
           for (let n = 0; n < 64; n++) lab.simulate(1 / 60);
         }
-        if (i === 552) lab.play("Leap");
-        const k = smooth((i - 520) / 120);
-        const rise = Math.exp(-(((i - 592) / 18) ** 2));
+        if (i === 804) lab.play("Leap");
+        const k = smooth((i - 732) / 160);
+        const rise = Math.exp(-(((i - 844) / 18) ** 2));
         frame(0.93 + 1.22 * k, 0.95 + 0.19 * rise, 0.09, 2.1 + 0.23 * rise, 4.0);
       } else {
-        if (i === 640) {
+        const t = i - 892;
+        if (t === 0) {
           document.getElementById("fjord").click();
           player.enter();
           player.locked = true;
@@ -81,16 +99,34 @@ try {
           player.distance = 2.84;
           player.pitch = 0.06;
         }
-        if (i === 670) player.keys.add("ShiftLeft");
-        if (i === 711) player.jump();
-        if (i === 757) player.keys.delete("ShiftLeft");
-        if (i === 790) player.keys.clear();
-        player.yaw = 0.045 + 0.1 * Math.sin(((i - 640) / 150) * Math.PI);
+        if (t === 30) player.keys.add("ShiftLeft");
+        if (t === 71) player.jump();
+        if (t === 117) player.keys.delete("ShiftLeft");
+        if (t === 150) player.keys.clear();
+        if (t === 178) player.keys.add("KeyD");
+        if (t === 186) player.keys.add("KeyS");
+        if (t === 193) player.keys.delete("KeyD");
+        if (t === 208) player.keys.clear();
+        player.yaw = 0.02 + 0.06 * Math.sin(Math.min(t / 175, 1) * Math.PI);
+        if (t > 216) settings.mood.joy = 0.58 * smooth(Math.min(1, (t - 216) / 42));
         player.world.update(i / 30);
       }
       for (let step = 0; step < 2; step++) {
-        if (i >= 640) player.update(1 / 60);
-        lab.simulate((i >= 300 && i < 408) || (i >= 552 && i < 640) ? 1 / 120 : 1 / 60);
+        if (i >= 892) player.update(1 / 60);
+        if (i >= 1067) {
+          const k = smooth(Math.min(1, (i - 1067) / 99));
+          const target = lab.model.position.clone();
+          target.y += 1.15 + 0.47 * k;
+          controls.target.copy(target);
+          const angle = 0.02 - 0.17 * k;
+          const distance = 2.84 - 1.47 * k;
+          camera.position.set(-Math.sin(angle), 0.06 - 0.045 * k, -Math.cos(angle)).multiplyScalar(distance).add(target);
+          camera.lookAt(target);
+          camera.fov = 50 - 24 * k;
+          camera.updateProjectionMatrix();
+          settings.depth = k > 0.4;
+        }
+        lab.simulate((i >= 300 && i < 408) || (i >= 732 && i < 892) ? 1 / 120 : 1 / 60);
       }
       if (save) {
         lab.render();
@@ -98,8 +134,9 @@ try {
       }
     };
   });
-  for (let i = 0; i < 815; i++) {
+  for (let i = 0; i < 1200; i++) {
     const jpg = await page.evaluate(([i, save]) => window.shoot(i, save), [i, !draft || i % 15 === 0]);
+    assert.deepEqual(errors, []);
     if (jpg) await writeFile(dir + "/" + String(i).padStart(4, "0") + ".jpg", Buffer.from(jpg, "base64"));
     if (i % 60 === 0) console.log(i);
   }

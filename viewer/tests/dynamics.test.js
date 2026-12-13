@@ -90,7 +90,7 @@ test("running leaps take off from either foot, carry momentum and recover the la
 
 test("all field outfit vertices follow actual rig joints", async () => {
   const { model } = await character();
-  for (const name of ["Mantle", "Belt", "Boots", "Bracers", "Skirt"]) {
+  for (const name of ["Mantle", "Belt", "Boots", "Bracers", "Skirt", "ClassicMantle", "ClassicBelt", "ClassicSkirt"]) {
     const { geometry, skeleton } = model.getObjectByName(name);
     const { skinIndex, skinWeight } = geometry.attributes;
     for (let i = 0; i < skinIndex.count; i++) {
@@ -207,6 +207,29 @@ test("strong impacts stay finite at both damping extremes and preserve volume", 
         assert.ok(Math.abs(x * y * z - 1) < 0.0001);
       }
     }
+  }
+});
+
+test("skirt edge stretch stays bounded after skinning and leg contact", async (t) => {
+  const { animations, garments, mixer, play, step } = await character();
+  const [skirt] = garments.Skirt;
+  const { position, deform } = skirt.geometry.attributes;
+  const corners = skirt.geometry.index.array, offset = new THREE.Vector3();
+  const points = Array.from({ length: position.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i));
+  const length = i => points[corners[i]].distanceTo(points[corners[i % 3 === 2 ? i - 2 : i + 1]]);
+  const rest = Float32Array.from(corners, (_, i) => length(i));
+  for (const name of ["Run", "Leap"]) {
+    mixer.stopAllAction();
+    play(name);
+    const clip = THREE.AnimationClip.findByName(animations, name);
+    let stretch = 0;
+    for (let frame = 0; frame < Math.round(clip.duration * 60); frame++) {
+      step(frame ? 1 / 60 : 0);
+      points.forEach((point, i) => skirt.applyBoneTransform(i, point.fromBufferAttribute(position, i).add(offset.fromBufferAttribute(deform, i))));
+      for (let i = 0; i < corners.length; i++) stretch = Math.max(stretch, length(i) / rest[i]);
+    }
+    t.diagnostic(`${name} peak skirt stretch ${stretch.toFixed(2)}×`);
+    assert.ok(stretch < 4, `${name} splits the hem`);
   }
 });
 

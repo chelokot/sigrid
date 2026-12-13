@@ -4,7 +4,8 @@ const radians = THREE.MathUtils.degToRad;
 
 export function studioRig() {
   const rig = new THREE.Group();
-  rig.add(new THREE.HemisphereLight(0xfff9f4, 0xf3e7e4, 1.27));
+  const sky = new THREE.HemisphereLight(0xfff9f4, 0xf3e7e4, 1.27);
+  rig.add(sky);
   function light(color, power, x, y, z) {
     const source = new THREE.DirectionalLight(color, power);
     source.position.set(x, y, z);
@@ -14,13 +15,13 @@ export function studioRig() {
   }
   const key = light(0xfffaf3, 3.45, -1.3, 4.6, 3.8);
   key.castShadow = true;
-  key.shadow.intensity = 0.43;
   key.shadow.mapSize.set(2048, 2048);
   key.shadow.bias = -0.00015;
   key.shadow.normalBias = 0.003;
   Object.assign(key.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 1, far: 9 });
-  light(0xdceaff, 0.85, 3, 2, 2);
-  light(0xffedd8, 2.35, 2, 3.2, -3);
+  const fill = light(0xdceaff, 0.85, 3, 2, 2);
+  const rim = light(0xffedd8, 2.35, 2, 3.2, -3);
+  const edge = light(0x9be2ff, 0, -3.2, 1.5, -2.7);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), new THREE.ShadowMaterial({ opacity: 0.095 }));
   const soles = Array.from({ length: 4 }, () => new THREE.Vector3(0, 1, 0));
   floor.material.onBeforeCompile = shader => {
@@ -53,15 +54,31 @@ export function studioRig() {
   canvas.width = 1536;
   canvas.height = 1024;
   const ctx = canvas.getContext("2d");
-  const wash = ctx.createRadialGradient(768, 612, 80, 768, 612, 960);
-  wash.addColorStop(0, "#b2b7c1");
-  wash.addColorStop(0.52, "#989eac");
-  wash.addColorStop(1, "#586271");
-  ctx.fillStyle = wash;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
   const backdrop = new THREE.CanvasTexture(canvas);
   backdrop.colorSpace = THREE.SRGBColorSpace;
-  return { rig, backdrop, groundFeet };
+  function lightPortrait(on) {
+    sky.intensity = on ? 0.82 : 1.27;
+    sky.color.setHex(on ? 0xe9f3ff : 0xfff9f4);
+    sky.groundColor.setHex(on ? 0xeec3b4 : 0xf3e7e4);
+    key.position.set(...(on ? [-2.9, 3.9, 3.85] : [-1.3, 4.6, 3.8]));
+    key.intensity = on ? 3.85 : 3.45;
+    key.shadow.intensity = on ? 0.55 : 0.43;
+    fill.color.setHex(on ? 0xb1d1ff : 0xdceaff);
+    fill.intensity = on ? 1.09 : 0.85;
+    rim.color.setHex(on ? 0xffdaae : 0xffedd8);
+    rim.intensity = on ? 4.65 : 2.35;
+    edge.intensity = on ? 1.95 : 0;
+    floor.material.opacity = on ? 0.23 : 0.095;
+    const wash = on ? ctx.createRadialGradient(885, 493, 20, 885, 493, 921) : ctx.createRadialGradient(768, 612, 80, 768, 612, 960);
+    wash.addColorStop(0, on ? "#647d85" : "#b2b7c1");
+    wash.addColorStop(0.52, on ? "#304354" : "#989eac");
+    wash.addColorStop(1, on ? "#0e1723" : "#586271");
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    backdrop.needsUpdate = true;
+  }
+  lightPortrait(true);
+  return { rig, backdrop, groundFeet, lightPortrait };
 }
 
 export function referencePose(body, view, camera, controls) {

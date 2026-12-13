@@ -38,6 +38,15 @@ try {
   });
   const paused = await pose();
   await page.screenshot({ path: dir + "/studio.jpg", quality: 94 });
+  await page.click('#tabs [data-tab="face"]');
+  for (const [preset, lean, round] of [["lean", 1, 0], ["round", 0, 1], ["natural", 0, 0]]) {
+    await page.click("#" + preset);
+    const weights = await page.evaluate(() => ["Lean", "Round"].map(name => window.jiggleLab.face.weight(name)));
+    assert.deepEqual(weights, [lean, round]);
+  }
+  await page.click("#tabs [data-tab=motion]");
+  await page.click('#angles [data-camera="Full"]');
+  assert.deepEqual(await pose(), paused);
   await page.click("#compare");
   await page.waitForFunction(() => document.getElementById("art").naturalWidth > 0);
   await page.screenshot({ path: dir + "/split.jpg", quality: 94 });
@@ -71,6 +80,21 @@ try {
   await page.click("#slow");
   await page.click("#hop");
   await page.waitForFunction(() => window.jiggleLab.actions.Run.getEffectiveWeight() > 0.95);
+  await page.locator("#fullness").evaluate(input => {
+    input.value = 80;
+    input.dispatchEvent(new Event("input"));
+  });
+  await page.waitForFunction(() => window.jiggleLab.actions.Run.time > 0.15);
+  assert.equal(await page.evaluate(() => window.jiggleLab.face.weight("Round")), 0.5);
+  await page.locator("#natural").evaluate(button => button.click());
+  const [expression, frozen] = await page.evaluate(() => {
+    const lab = window.jiggleLab;
+    const weights = () => lab.model.getObjectByName("Body").morphTargetInfluences.slice();
+    const active = weights();
+    for (let frame = 0; frame < 40; frame++) lab.simulate(0);
+    return [active, weights()];
+  });
+  assert.deepEqual(frozen, expression);
   assert.equal(await page.evaluate(() => window.jiggleLab.settings.timeScale), 0.25);
   await capture("run");
   await page.keyboard.press("j");
@@ -81,6 +105,18 @@ try {
   await page.click("#hint");
   await page.getByText("Show controls", { exact: true }).click();
   await page.click('[data-tab="outfit"]');
+  for (const [outfit, layers] of [
+    ["Classic", ["ClassicBelt", "ClassicMantle", "ClassicSkirt", "Bottom", "Boots", "Bracers"]],
+    ["Bikini", ["Top", "Bottom"]],
+    ["Underwear", ["Breastband", "Panties"]],
+  ]) {
+    await page.locator("#outfits").getByRole("button", { name: outfit, exact: true }).click();
+    const active = await page.evaluate(() => Array.from(document.querySelectorAll("[data-garment]"))
+      .filter(el => window.jiggleLab.model.getObjectByName(el.dataset.garment).visible)
+      .map(el => el.dataset.garment));
+    assert.deepEqual(active.sort(), layers.sort());
+    await capture(outfit);
+  }
   await page.getByRole("button", { name: "Dressed", exact: true }).click();
   await page.click("#compare");
   await page.keyboard.press("Escape");

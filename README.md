@@ -4,17 +4,21 @@ Sigrid is an adult Viking built procedurally in Blender. The web viewer opens on
 
 Open `release/Sigrid.html` in a WebGL 2 browser. It contains the GLB, four original reference images and the renderer. It works offline. To generate it from the exported model run `npm ci` and `npm run pack` in the project root.
 
+`release/Sigrid.mp4` opens with the original studio sequence, shows the dark two-piece and both tunics, follows the run and jump in slow motion and ends by the fjord. To render a contact sheet sequence, run `node viewer/reel.js draft`. For the full film, run `node viewer/reel.js` then `ffmpeg -framerate 30 -i frames/%04d.jpg -c:v libx264 -pix_fmt yuv420p -crf 16 -movflags +faststart release/Sigrid.mp4`.
+
 Open `release/Sigrid.blend` for the reference outfit or `release/Tunic.blend` for the field outfit. Press Space to play the baked Sway loop. The other outfits and the armature are hidden in the Outliner. The five cameras are orthographic. Use the web viewer for interactive springs and surface ripples. The raw asset in `output/sigrid` keeps all layers visible and all tracks muted.
 
 **Compare** places the artwork over a posed 3D model. Choose front three-quarter, side, rear three-quarter or back, then drag the divider to inspect the alignment. Each view sets the camera and limb rotations on the same mesh. **Done** restores the previous outfit, pose and camera. The four images were generated separately and disagree in places.
 
-**Dress** switches to the teal tunic. **Bikini** returns to the reference outfit. **J** toggles secondary motion during playback. Try Leap at ¼ speed or switch between Sway and Run. **H** hides the controls. Click Show controls or press H again to restore them.
+**Face → Fullness** blends between a leaner face at 0, the sculpted cheeks and jaw at 60 and the rounder version at 100. It works during expressions, blinking and motion. The GLB and editable scene use the middle sculpt by default.
+
+**Dress** switches to the embroidered wrap tunic. **Outfit → Classic** restores the previous teal tunic. **Bikini** returns to the reference outfit. **View → Portrait lighting** switches between the portrait and neutral studio rigs. **Compare** always uses neutral light. **J** toggles secondary motion during playback. Try Leap at ¼ speed or switch between Sway and Run. **H** hides the controls. Click Show controls or press H again to restore them.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `output/sigrid/sigrid.glb` | Body, eyes, hair with lashes and a woven braid, 11 outfit pieces and 12 animations. Bone `extras` store the spring settings. Armature `extras` store colliders, each clip’s `travel` speed in m/s and the `leap` takeoff, landing and exit times in seconds. |
+| `output/sigrid/sigrid.glb` | Body, eyes, hair with lashes and a woven braid, 14 outfit pieces and 12 animations. Bone `extras` store the spring settings. Armature `extras` store colliders, each clip’s `travel` speed in m/s and the `leap` takeoff, landing and exit times in seconds. |
 | `output/sigrid/sigrid.fbx` | The same asset for Unity or Unreal. Every animation is a separate take. |
 | `output/sigrid/sigrid.blend` | Editable source with packed textures. Each animation is a muted NLA track; unmute one to preview it. |
 | `output/sigrid/sigrid_*.png` | Textures: skin 2048², outfit 2048², hair 1024², eyes 512². |
@@ -25,13 +29,13 @@ Open `release/Sigrid.blend` for the reference outfit or `release/Tunic.blend` fo
 | `viewer/player.js` | Play mode: third-person controller, camera and clip state machine. |
 | `game/` | Earlier Godot client with its own world, solver and export pipeline. |
 
-The exported meshes total 79,410 triangles across all outfit pieces and the character.
+The exported meshes total 125,436 triangles across all outfit pieces and the character.
 
 The body retains dense geometry at the hands, feet, facial features, breasts and crotch. Other regions are subdivided, shaped with `charforge/characters/sigrid_detail.npy` and decimated. Normals blend faceted and smooth shading by region.
 
 The Blender rig has 95 bones, including 24 soft-tissue springs, 12 hair springs and 6 eye and eyelid bones. The GLB skin lists 96 joints including the exporter’s `neutral_bone`. Where more than four bones affect a vertex, the exporter fits four weights against sampled poses, then restores the full editable weights for FBX and Blender.
 
-**Outfit pieces:** each is its own object, so an engine can toggle them one by one: `Breastband`, `Panties`, `Top`, `Bottom`, `Belt`, `Skirt`, `Mantle`, `Boots`, `Bracers`, `Helmet`, `Axe`. Garments are layered by their offset from the skin, so underwear sits closer to the body than outer clothes. `Top` and `Bottom` are a matching set. The bottom and the panties are low-rise briefs: a thin side band, a front triangle and a cheeky back panel that bridges the cleft.
+**Outfit pieces** are separate objects. The field set uses `Bottom`, `Boots`, `Bracers`, `Belt`, `Skirt` and `Mantle`. Classic replaces the last three with `ClassicBelt`, `ClassicSkirt` and `ClassicMantle`. Their original cut, per-face materials and texture coordinates are stored in `charforge/characters/sigrid_classic.npz` and fitted to the same rig at build time. The remaining pieces are `Breastband`, `Panties`, `Top`, `Helmet` and `Axe`. `Top` and `Bottom` are the matching set from the artwork.
 
 **Animations:** all run at 30 fps and are in place; the cyclic ones loop seamlessly. Timing comes from monotone splines, so poses flow into each other without stops.
 
@@ -73,6 +77,7 @@ The build prints the correction per clip.
 - **Eye data:** each eye mesh carries `extras.iris`: centre, gaze axis, radius, pupil and iris angles, and the lid closing angles.
 
 **Morph targets:** generated from the face geometry, so they transfer to other characters.
+- **Fullness** in the Face tab changes cheek volume, the jawline and the taper of the chin. At 60 the model uses its sculpted basis. At 0 the `Lean` shape has full weight, at 100 the `Round` shape does. These shapes are separate from expressions and leave the eyelid margins in place.
 - Body: `Squint`, `Press` (lips), `Flare` (nostrils), `Smile`, `Frown`, `BrowDown` (knit and lower), `BrowUpL`, `BrowUpR`, `BrowSad` (inner brows up) and `Crinkle` (cheek raise and crow's feet).
 - Hair: every lash is bound to the lid-edge vertex at its root — it copies that vertex's bone weights and its offset in every expression shape — so lashes stay on the lid through blinks, squints and brow moves.
 
@@ -260,6 +265,7 @@ blender -b output/sigrid/sigrid.blend --python-exit-code 1 -P charforge/studio.p
 | `muscles.py` | Surface-anchored SDF muscle volumes (abs, delts, quads, calves…) pushed out along normals for definition. |
 | `skin.py` | Procedural skin painting from MakeHuman UV masks and 3D landmarks. Covers tone, flush, cavity/AO, freckles, blush and contour, lips, brows, liner, eyeshadow, areolae, vulva shading and nails. Also carves a modest vulva. |
 | `eyes.py` | Eyeballs and painted irises with catchlights. |
+| `face.py` | Shapes the facial planes and nose, smooths local normals, fits eyelids and builds the expression and fullness controls. |
 | `contour.py`, `torso.py` | Shape the pelvis, thigh sweep, shoulders, arms and abdomen before fitting clothing. |
 | `hair.py` | Sculpt swept locks, weave three strands down the shoulder, fit lashes to the lids and bake local occlusion between strands. |
 | `gear.py`, `wardrobe.py` | Fit garments around the body, shape the boots and trim, paint the atlas and distribute skirt weights between the pelvis and thighs. |
