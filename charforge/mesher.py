@@ -68,7 +68,7 @@ def select(objects):
     bpy.context.view_layer.objects.active = objects[0]
 
 
-def soften(obj, facets):
+def soften(obj, facets, normals=None):
     mesh = obj.data
     corners = np.empty(len(mesh.loops), np.int32)
     mesh.loops.foreach_get("vertex_index", corners)
@@ -77,7 +77,9 @@ def soften(obj, facets):
     faces = np.empty(len(mesh.polygons) * 3)
     mesh.polygons.foreach_get("normal", faces)
     facets = facets[corners, None]
-    blended = (1 - facets) * vertex_normals(obj)[corners] + facets * np.repeat(faces.reshape(-1, 3), sizes, 0)
+    if normals is None:
+        normals = vertex_normals(obj)
+    blended = (1 - facets) * normals[corners] + facets * np.repeat(faces.reshape(-1, 3), sizes, 0)
     mesh.polygons.foreach_set("use_smooth", np.ones(len(mesh.polygons), bool))
     mesh.normals_split_custom_set((blended / np.linalg.norm(blended, axis=1, keepdims=True)).tolist())
 

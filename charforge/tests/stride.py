@@ -33,8 +33,11 @@ def check(arm):
         for frame in range(round(animation.action.frame_range[1]) + 1):
             scene.frame_set(frame)
             pose = {bone.name: tuple(bone.head) for bone in bones}
+            head = bones["head"]
+            pose["pitch"] = (head.matrix @ head.bone.matrix_local.inverted()).to_euler().x
             pose["stretch"] = (lengths(skirt.evaluated_get(graph).data) / rest).max()
             for side in ("l", "r"):
+                pose[f"grip_{side}"] = (bones[f"middle_03_{side}"].tail - bones[f"hand_{side}"].head).length
                 foot = bones[f"foot_{side}"]
                 pivot = arm.data.bones[f"ball_{side}"].head_local.copy()
                 pivot.z = 0
@@ -47,6 +50,13 @@ def check(arm):
         return {key: np.array([pose[key] for pose in poses]) for key in poses[0]}
 
     run, leap = sample("Run"), sample("Leap")
+    for name, clip in (("Run", run), ("Leap", leap)):
+        pitch = np.degrees(np.abs(np.diff(clip["pitch"], 2))).max()
+        recoil = np.abs(np.diff(clip["head"][:, 1], 2)).max()
+        print(f"{name} peak head acceleration {pitch:.2f}° and {recoil * 1000:.1f} mm per frame²")
+        assert pitch < 2 and recoil < 0.045, f"{name} snaps the head"
+        for side in ("l", "r"):
+            assert np.ptp(clip[f"grip_{side}"]) > 0.005, f"{name} freezes the {side} hand"
     half = (len(run["pelvis"]) - 1) // 2
     for side, offset, plant in (("l", 0, end), ("r", half, start - 6)):
         for clip, frame in ((run, offset), (leap, plant)):
@@ -55,7 +65,9 @@ def check(arm):
             print(f"{side} stance from frame {frame} moves {slide * 1000:.4f} mm")
             assert slide < 0.001 and np.abs(contact[:, 2]).max() < 0.001
         assert run[f"foot_{side}"][:, 2].max() > 0.45
-        assert np.allclose(run[f"foot_{side}"][[0, -1]], run[f"foot_{side}"][0], atol=0.001)
+        for bone in ("foot", "hand"):
+            positions = run[f"{bone}_{side}"]
+            assert np.allclose(positions[0], positions[-1], atol=0.001)
         assert np.all(leap[f"hand_{side}"][:, 2] < leap["head"][:, 2])
     flight = leap["pelvis"][start:end + 1, 2]
     assert np.allclose(np.diff(flight, 2) * fps ** 2, -9.81, atol=0.01)

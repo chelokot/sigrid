@@ -23,9 +23,20 @@ def _smoothstep(x):
     return x * x * (3 - 2 * x)
 
 
+def offsets(local, planes):
+    delta = np.zeros_like(local)
+    for offset, sigma, shift in planes:
+        for side in (-1, 1) if offset[0] else (1,):
+            axis = np.array([side, 1, 1])
+            weight = np.exp(-np.sum(((local - axis * offset) / sigma) ** 2, 1))
+            delta += np.outer(weight, axis * shift) * 0.001
+    return delta
+
+
 def sculpt(body, centres, spec):
     co = _vertices(body)
-    x, y, z = (co - np.mean(centres, 0)).T
+    origin = np.mean(centres, 0)
+    x, y, z = (co - origin).T
     lateral = np.abs(x)
     drop, width, lift, inset = np.array(spec["profile"]).T
     front = _smoothstep((0.07 - y) / 0.07) * _smoothstep((0.11 - lateral) / 0.03)
@@ -36,13 +47,49 @@ def sculpt(body, centres, spec):
     cheek = _smoothstep((lateral - 0.032) / 0.025) * _smoothstep((0.038 - y) / 0.034)
     cheek *= _smoothstep((-z - 0.012) / 0.017) * _smoothstep((z + 0.112) / 0.025)
     co -= spec["cheek_smooth"] * cheek[:, None] * human._relief(body, co, 2)
-    local = (co - np.mean(centres, 0)) * 1000
-    for offset, sigma, shift in spec["planes_mm"]:
-        for side in (-1, 1) if offset[0] else (1,):
-            axis = np.array([side, 1, 1])
-            weight = np.exp(-np.sum(((local - axis * offset) / sigma) ** 2, 1))
-            co += np.outer(weight, axis * shift) * 0.001
+    local = (co - origin) * 1000
+    co += offsets(local, spec["planes_mm"])
+    local[:, 0] = np.abs(local[:, 0])
+    corners = np.exp(-np.sum(((local - [26, -27, -74]) / [10, 16, 13]) ** 2, 1))
+    co -= 0.55 * corners[:, None] * human._relief(body, co, 2)
+    x, y, z = ((co - origin) * 1000).T
+    x = np.abs(x)
+    seam = np.interp(x, *np.array(spec["seam_mm"]).T)
+    falloff = np.exp(-((z - seam) / 5.5) ** 2 - ((y + 31) / 15) ** 2 - (x / 29) ** 6)
+    co[:, 2] += 0.00055 * falloff * (seam - z)
+    jawline = -120 + 0.35 * (y + 16) + 0.43 * np.maximum(x - 12, 0)
+    edge = _smoothstep((z + 126) / 10) * _smoothstep((54 - y) / 26) * _smoothstep((78 - x) / 18)
+    co[:, 2] += 0.006 * edge * np.tanh(np.maximum(jawline - z, 0) / 8)
     _set_vertices(body, co)
+
+
+def refine(body, centres, spec):
+    co = _vertices(body)
+    local = (co - np.mean(centres, 0)) * 1000
+    lateral = local.copy()
+    lateral[:, 0] = np.abs(lateral[:, 0])
+    nose = np.exp(-np.sum(((lateral - [9, -42, -45]) / [15, 17, 15]) ** 2, 1))
+    co -= 0.96 * nose[:, None] * human._relief(body, co, 4)
+    co += offsets(local, spec["nose_mm"])
+    mask = _smoothstep((-local[:, 2] - 12) / 17) * _smoothstep((local[:, 2] + 150) / 23)
+    delta = offsets(local, spec["fullness_mm"]) * mask[:, None]
+    _set_vertices(body, co + delta)
+    return delta
+
+
+def portrait_normals(body, centres):
+    p = (_vertices(body) - np.mean(centres, 0)) * 1000
+    radius = np.linalg.norm((p - [0, -39, -42]) / [24, 23, 19], axis=1)
+    area = radius < 1.6
+    normals = vertex_normals(body)
+    n = normals[area]
+    points = p[area]
+    distance2 = np.sum((points[:, None] - points[None, :]) ** 2, 2)
+    weight = np.exp(-distance2 / 4.5 ** 2) * np.maximum(0, 0.35 + n @ n.T)
+    filtered = weight @ n / weight.sum(1, keepdims=True)
+    mix = 0.95 * _smoothstep((1.3 - radius) * 2)
+    normals[area] += mix[area, None] * (filtered - n)
+    return normals, mix
 
 
 def landmarks(body, centres):
@@ -92,7 +139,7 @@ def lid_weights(body, centres, radius, spec):
         _, _, _, probe_top, probe_bottom, _ = _opening(probe, centre, margin)
         widest = float(probe_top[0] - probe_bottom[0])
         share = np.clip(gap / widest, 0, 1)
-        share += spec["inner_closure"] * _smoothstep(-azimuth / 0.75) * share * (1 - share)
+        share += spec["corner_closure"] * _smoothstep(np.abs(azimuth) / 0.75) * share * (1 - share)
         middle = (top + bottom) / 2
         upper = np.where(elevation >= middle, _smoothstep(1 - (elevation - top) / spec["band"]), 0.0) * near * share
         lower = np.where(elevation < middle, _smoothstep(1 - (bottom - elevation) / spec["band"]), 0.0) * near * share
@@ -190,7 +237,7 @@ def _gauss(co, point, sigma):
 
 def expressions(body, centres, radius, marks, spec):
     co = _vertices(body)
-    front = vertex_normals(body)[:, 1] < -0.15
+    front = _smoothstep(-vertex_normals(body)[:, 1] / 0.35)
     brow = spec["brow"]
     path = np.array(brow["path"])
     inner, outer = path[0, 0], path[-1, 0]
@@ -213,7 +260,7 @@ def expressions(body, centres, radius, marks, spec):
         shapes["Crinkle"] += np.outer(cheek, [0.0, -0.0008, crinkle["lift"]]) + np.outer(crow, [-s * crinkle["pinch"], 0.0, 0.0006])
     smile, frown = spec["smile"], spec["frown"]
     for s, corner in marks["corners"].items():
-        around = _gauss(co, corner, smile["sigma"]) * front
+        around = _gauss(co, corner, smile["sigma"])
         shapes["Smile"] += np.outer(around, [s * smile["wide"], smile["back"], smile["up"]])
         cheek = _gauss(co, corner + [s * 0.012, -0.002, 0.018], smile["sigma"] * 1.2) * front
         shapes["Smile"] += np.outer(cheek, [0.0, -0.0008, smile["cheek"]])

@@ -52,4 +52,11 @@ def check(arm, body):
 
 
 if __name__ == "__main__":
-    check(*load(__file__, "Check open, half and closed eyelids on the exported GLB at 0.25 mm spacing."))
+    arm, body = load(__file__, "Check open, half and closed eyelids on the exported GLB at 0.25 mm spacing.")
+    for shape in ("Basis", "Lean", "Round"):
+        print("Face", shape)
+        if shape != "Basis":
+            body.data.shape_keys.key_blocks[shape].value = 1
+        check(arm, body)
+        if shape != "Basis":
+            body.data.shape_keys.key_blocks[shape].value = 0

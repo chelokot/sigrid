@@ -1,11 +1,23 @@
 import numpy as np
 
 from . import human, rig
-from .mesher import _set_vertices, _vertices
+from .mesher import _set_vertices, _vertices, vertex_normals
 
 
 def _bell(offset, span):
     return np.exp(-np.square(offset / span))
+
+
+def soften_arms(body, names, weights):
+    co = _vertices(body)
+    upper = weights[:, [i for i, name in enumerate(names) if name.startswith(("upperarm", "arm_jiggle"))]].sum(1)
+    lower = weights[:, [i for i, name in enumerate(names) if name.startswith("lowerarm")]].sum(1)
+    amount = np.clip((upper + 0.48 * lower) * (np.abs(co[:, 0]) - 0.155) / 0.072, 0, 1)
+    relief = human._relief(body, co, 2)
+    normals = vertex_normals(body)
+    projection = np.sum(relief * normals, axis=1)
+    gain = 0.0042 * upper + 0.0016 * lower - np.clip(0.52 * projection, -0.002, 0.002)
+    _set_vertices(body, co + normals * (gain * amount)[:, None])
 
 
 def sculpt(body, frames):

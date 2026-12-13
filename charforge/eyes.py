@@ -42,24 +42,28 @@ def paint(pos, centre, look):
     angle = np.degrees(np.arccos(np.clip(d @ gaze, -1, 1)))
     phi = np.arctan2(d[:, 2], d[:, 0] * np.sign(centre[0]))
     iris_angle, pupil_angle = look["iris_angle"], look["pupil_angle"]
-    color = _over(np.repeat(c["sclera"][None], len(pos), 0), c["sclera_edge"], np.clip((angle - 55) / 40, 0, 1))
+    color = _over(np.repeat(c["sclera"][None], len(pos), 0), c["sclera_edge"], np.clip((angle - 32) / 42, 0, 1))
     t = np.clip((angle - pupil_angle) / (iris_angle - pupil_angle), 0, 1)
     iris = c["iris_inner"][None] * (1 - t[:, None]) + c["iris_outer"][None] * t[:, None]
-    collar = 0.17 + 0.055 * np.sin(phi * 17 + 0.65 * np.sin(phi * 5))
-    iris = _over(iris, c["iris_ring"], 0.55 * np.exp(-((t - collar) / 0.13) ** 2))
-    fibre = np.sin(phi * 23 + 2 * np.sin(phi * 7) + t) + 0.44 * np.cos(phi * 51 - t * 3)
-    iris *= ((0.86 + 0.12 * fibre) * (1 - 0.49 * np.sin(phi)))[:, None]
-    inside = np.clip((iris_angle - angle) / 1.2, 0, 1)[:, None]
+    collar = 0.14 + 0.065 * np.sin(phi * 17 + 0.65 * np.sin(phi * 5))
+    iris = _over(iris, c["iris_ring"], 0.72 * np.exp(-((t - collar) / 0.14) ** 2))
+    fibre = np.sin(phi * 23 + 2 * np.sin(phi * 7) + t) + 0.65 * np.cos(phi * 51 - t * 3)
+    fibre += 0.55 * np.sin(phi * 83 + 4 * np.sin(phi * 17) + t * 2)
+    caustic = np.exp(-((t - 0.63) / 0.27) ** 2) * np.maximum(0, -np.sin(phi))
+    iris *= ((0.8 + 0.14 * fibre) * (1 - 0.54 * np.sin(phi) + caustic * 0.43))[:, None]
+    inside = np.clip((iris_angle - angle) / 1.5, 0, 1)[:, None]
     color = color * (1 - inside) + iris * inside
-    color = _over(color, c["limbus"], np.clip(1.5 - np.abs(angle - iris_angle + 1.1) / 2.4, 0, 1))
-    color = _over(color, c["pupil"], np.clip((pupil_angle - angle) / 1.0, 0, 1))
-    color *= (1 - look["lid_shadow"] * np.clip((d[:, 2] - 0.15) / 0.35, 0, 1))[:, None]
+    color = _over(color, c["limbus"], np.clip(1.45 - np.abs(angle - iris_angle + 0.9) / 2.6, 0, 1))
+    color = _over(color, c["pupil"], np.clip((pupil_angle - angle) / 1.6, 0, 1))
+    color *= (1 - look["lid_shadow"] * np.clip((d[:, 2] - 0.03) / 0.33, 0, 1))[:, None]
     for spot_angle, spot_phi, spot_radius, strength in look["catchlights"]:
         a, p = np.radians(spot_angle), np.radians(spot_phi)
         spot = np.array([np.sin(a) * np.cos(p), -np.cos(a), np.sin(a) * np.sin(p)])
         spot[0] *= np.sign(centre[0])
         gap = np.degrees(np.arccos(np.clip(d @ spot, -1, 1)))
-        color = _over(color, np.ones(3), strength * np.clip((spot_radius - gap) / 0.8, 0, 1))
+        glint = np.clip((spot_radius - gap) / 1.1, 0, 1)
+        halo = 0.12 * np.exp(-(gap / (1.45 * spot_radius)) ** 2)
+        color = _over(color, np.ones(3), strength * np.maximum(glint, halo))
     return color
 
 

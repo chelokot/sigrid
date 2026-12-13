@@ -29,7 +29,8 @@ def studio(path, outfit="Bikini"):
     scene = bpy.context.scene
     arm = bpy.data.objects["Armature"]
     body, hair = bpy.data.objects["Body"], bpy.data.objects["Hair"]
-    clothes = {"Bikini": {"Top"}, "Dressed": {"Mantle", "Belt", "Skirt", "Boots", "Bracers"}}
+    clothes = {"Bikini": {"Top"}, "Dressed": {"Mantle", "Belt", "Skirt", "Boots", "Bracers"},
+               "Classic": {"ClassicMantle", "ClassicBelt", "ClassicSkirt", "Boots", "Bracers"}}
     shown = {"Body", "Eye_L", "Eye_R", "Hair", "Bottom"} | clothes[outfit]
     bpy.ops.object.select_all(action="DESELECT")
     arm.hide_set(True)

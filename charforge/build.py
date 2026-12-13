@@ -28,17 +28,30 @@ def part_object(name, parts, armature):
         uvs.extend(part.uvs)
         flows.extend(part.flows)
         materials.extend([part.material] * len(part.faces))
+    return bind_mesh(name, armature, np.asarray(verts), faces, np.concatenate(uvs), np.concatenate(flows), np.asarray(materials))
+
+
+def bind_mesh(name, armature, points, faces, uvs, flows, materials):
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(np.array(verts).tolist(), [], faces)
+    mesh.from_pydata(points.tolist(), [], faces)
     for layer, corners in (("UVMap", uvs), ("Flow", flows)):
-        mesh.uv_layers.new(name=layer).data.foreach_set("uv", np.array([c for uv in corners for c in uv], float).ravel())
+        mesh.uv_layers.new(name=layer).data.foreach_set("uv", corners.ravel())
     mesh.uv_layers.active = mesh.uv_layers["UVMap"]
     mesh.update()
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
-    obj.parent = armature
-    obj.modifiers.new("Armature", "ARMATURE").object = armature
-    return obj, np.array(materials)
+    bind(obj, armature)
+    return obj, materials
+
+
+def garments_from_patterns(outfit, armature, char):
+    for name, parts in outfit.items():
+        yield name, part_object(name, parts, armature)
+    with asset(char, char.CLASSIC) as pattern:
+        for name in ("Belt", "Skirt", "Mantle"):
+            faces = np.split(pattern[name + "_corners"], np.cumsum(pattern[name + "_sizes"][:-1]))
+            flow = pattern[name + "_flow"]
+            yield name, bind_mesh("Classic" + name, armature, pattern[name + "_points"], faces, flow, flow, pattern[name + "_materials"])
 
 
 def solidify(obj, thickness, materials):
@@ -133,8 +146,12 @@ def lowpoly(body, char, centres):
     decimate(body, char.LOWPOLY["ratio"], keep())
     names, w = rig.read_weights(body)
     rig.write_weights(body, names, w / w.sum(1, keepdims=True))
+    torso.soften_arms(body, names, w)
+    fullness = face.refine(body, centres, char.FACE)
     smooth = sum(amount * np.clip(2 * w[:, [j for j, n in enumerate(names) if n.startswith(prefix)]].sum(1), 0, 1) for prefix, amount in char.LOWPOLY["smooth"].items())
-    soften(body, char.LOWPOLY["facets"] * (1 - np.clip(smooth, -0.8, 0.8)))
+    normals, nose = face.portrait_normals(body, centres)
+    soften(body, char.LOWPOLY["facets"] * (1 - np.clip(smooth, -0.8, 0.8)) * (1 - nose), normals)
+    return fullness
 
 
 def main():
@@ -164,7 +181,7 @@ def main():
     names, w = jiggle.weight(_vertices(body), names, w, placed, char.JIGGLE["breast"], tips)
     rig.write_weights(body, names, w)
     jiggle.colliders(armature, _vertices(body), names, w, char.COLLIDERS)
-    lowpoly(body, char, centres)
+    fullness = lowpoly(body, char, centres)
     eye_radius = float(np.mean([r for _, _, r in balls]))
     face.rest_lids(body, centres, eye_radius, char.FACE["lids"])
     hair_parts += hair.lashes(skin.upper_lids(body, centres), centres, char.HAIR["lashes"])
@@ -174,7 +191,8 @@ def main():
     body_names, body_w = rig.split_weights(names, w, "head", lids)
     rig.write_weights(body, body_names, body_w)
     expressions = face.shapes(body, centres, eye_radius, char.FACE)
-    face.add_shapes(body, expressions)
+    basis = _vertices(body)
+    face.add_shapes(body, {**expressions, "Lean": basis - fullness, "Round": basis + fullness * (2 / 3)})
 
     hair_obj, hair_materials = part_object("Hair", hair_parts, armature)
     soften(hair_obj, np.full(len(hair_obj.data.vertices), char.HAIR["facets"]))
@@ -192,8 +210,7 @@ def main():
         bind(ball, armature)
     face.tag_eyes(balls, char.EYES, lid_angles)
     garments = []
-    for name, parts in outfit.items():
-        obj, materials = part_object(name, parts, armature)
+    for name, (obj, materials) in garments_from_patterns(outfit, armature, char):
         texture.unwrap(obj)
         if name in char.OUTFIT_SOLID:
             materials = solidify(obj, char.OUTFIT_SOLID[name], materials)

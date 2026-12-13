@@ -161,7 +161,8 @@ def apply(arm, body, pose):
     for side, leg in pose["legs"].items():
         _leg(arm, body, side, *leg)
     for side, (upper_dir, lower_dir) in pose["arms"].items():
-        _shrug(arm, side, SHRUG * max(0.0, _unit(upper_dir)[2]) ** 1.5)
+        if f"clavicle_{side}" not in pose["rotate"]:
+            _shrug(arm, side, SHRUG * max(0.0, _unit(upper_dir)[2]) ** 1.5)
         _arm(arm, body, side, upper_dir, lower_dir)
     for side, (target, pole, palm) in pose["reach"].items():
         _shrug(arm, side, SHRUG * max(0.0, _unit(np.asarray(target) - np.array(arm.pose.bones[f"upperarm_{side}"].head))[2]) ** 1.5)
@@ -393,10 +394,12 @@ def _mirror(rotation):
 
 
 def record(arm, body, name, duration, pose_at, symmetric, clearance, samples):
-    pose_at = secondary(pose_at, duration)
+    if name not in ("Run", "Leap"):
+        pose_at = secondary(pose_at, duration)
     frames = range(int(round(duration * FPS)) + 1)
+    clearance_frames = frames[:-1] if name == "Run" else frames
     corrections = {side: [] for side in SIDES}
-    for frame in frames:
+    for frame in clearance_frames:
         apply(arm, body, pose_at(frame / FPS))
         for side in SIDES:
             corrections[side].append(_correction(arm, clearance, side))
@@ -415,7 +418,7 @@ def record(arm, body, name, duration, pose_at, symmetric, clearance, samples):
     for frame in frames:
         apply(arm, body, pose_at(frame / FPS))
         for side in SIDES:
-            _swing_arm(arm, side, corrections[side][frame])
+            _swing_arm(arm, side, corrections[side][frame % len(clearance_frames)])
         if frame % 5 == 0:
             samples.append([np.array(bone.matrix @ bone.bone.matrix_local.inverted())[:3] for bone in arm.pose.bones])
         heights.append(arm.pose.bones["pelvis"].head.z)
@@ -515,6 +518,12 @@ def walk(body):
     return _gait(body, 1.08, 0.66, keys, pelvis, spine, swing_arms, 0.15, 0.72)
 
 
+def _drive(rotate, side, extension, follow):
+    sign = SIDES[side]
+    rotate[f"clavicle_{side}"] = (0, sign * (3 * extension - 1), sign * 5 * extension)
+    rotate[f"hand_{side}"] = (4 + 6 * follow, sign * (3 - 4 * follow), sign * (-4 + 5 * follow))
+
+
 def run(body):
     period, speed = 20, 3.95
     front = 0.296
@@ -532,18 +541,25 @@ def run(body):
         twist = np.cos(phase + 0.58)
         pelvis = ((0.021 * shift, 0, -0.056 - 0.036 * compression), (15 + 2 * compression, -5 * shift, -11 * twist))
         rib = np.cos(phase + 0.43)
-        rotate = {"spine_01": (5, 3 * shift, 7 * rib), "spine_02": (3 - 1.8 * compression, 3.5 * shift, 9 * rib),
-                  "spine_03": (0, 1.5 * shift, 6 * rib), "neck_01": (-9, -1.7 * shift, -7 * rib),
-                  "head": (-5 - 2 * compression, -1.3 * shift, -3 * rib)}
-        legs, arms = {}, {}
+        shoulder = np.cos(phase + 0.24)
+        recoil = np.cos(2 * (phase - 0.4 * np.pi))
+        rotate = {"spine_01": (-3 - compression + 1.6 * recoil, 3 * shift, 7 * rib),
+                  "spine_02": (4 + 1.2 * recoil, 3.5 * shift, 9 * rib),
+                  "spine_03": (-1 - 0.8 * recoil, 1.5 * shift, 6 * shoulder),
+                  "neck_01": (-7 - compression - 0.8 * recoil, -1.7 * shift, -7 * shoulder),
+                  "head": (-4 - 0.4 * recoil, -1.3 * shift, -3 * rib)}
+        legs, arms, hands = {}, {}, {}
         for side, sign in SIDES.items():
             forward, lift, roll, track = foot(frame + (period / 2 if side == "r" else 0))
             legs[side] = leg(body, side, forward, lift, roll, yaw=4, track=track, knee=(0.012, -1, 0))
             drive = sign * np.cos(phase + 0.54)
-            forearm = sign * np.cos(phase + 0.33)
-            arms[side] = (_rx(14 + 46 * drive, (sign * (0.28 + 0.12 * drive), 0, -1)),
-                          _rx(-86 + 59 * forearm, (sign * (-0.20 + 0.19 * forearm), 0, -1)))
-        return {"pelvis": pelvis, "rotate": rotate, "legs": legs, "arms": arms, "reach": {}, "hands": {"l": 0.52, "r": 0.52}}
+            forearm = sign * np.cos(phase + 0.28)
+            follow = sign * np.sin(phase + 0.12)
+            _drive(rotate, side, drive, follow)
+            arms[side] = (_rx(14 + 46 * drive, (sign * (0.32 + 0.12 * drive), 0, -1)),
+                          _rx(-85 + 61 * forearm, (sign * (-0.14 + 0.27 * forearm - 0.07 * follow), 0, -1)))
+            hands[side] = 0.26 - 0.09 * forearm + 0.04 * follow
+        return {"pelvis": pelvis, "rotate": rotate, "legs": legs, "arms": arms, "reach": {}, "hands": hands}
     return period / FPS, pose, speed
 
 
@@ -566,6 +582,9 @@ def leap(body):
                         [13, 12, 62, -5, -50, -136], [9, 16, 66, 27, -56, -134],
                         [12, 11, 55, 16, -36, -118], [16, 7, 42, -18, -23, -100],
                         [28, 1, 21, -48, -1, -70], [14, -8, -20, -121, 55, -29]], loop=False)
+    balance = monotone([6, 10, 14, 18, 24, 27, 30, 34],
+                       [[13, 4, 0], [24, 7, -1], [14, 3, 0.8], [11, 3, 1],
+                        [13, 6, 0.4], [17, 8, 0], [24, 7, -0.8], [15, 4, 0]], loop=False)
 
     def pose(t):
         frame = t * FPS
@@ -581,19 +600,23 @@ def leap(body):
         else:
             z = absorb(frame)[0]
         lean, twist, left, wrist_l, right, wrist_r = gesture(frame)
+        chest, gaze, follow = balance(frame)
         pelvis = ((-0.028 * np.cos(np.pi * (t - start) / (end - start)), 0, z), (lean, 2, -twist))
-        rotate = {"spine_01": (4, -2, 0.6 * twist), "spine_02": (5, -1, 0.8 * twist),
-                  "spine_03": (0, 0, 0.6 * twist), "neck_01": (-0.5 * lean, 1, -0.6 * twist),
-                  "head": (-0.25 * lean, 0, -0.4 * twist)}
-        arms = {"l": (_rx(left, (0.41, 0, -1)), _rx(wrist_l, (0.08, 0, -1))),
-                "r": (_rx(right, (-0.24, 0, -1)), _rx(wrist_r, (0.31, 0, -1)))}
+        rotate = {"spine_01": (0.6 * (chest - lean) - 2, -2, 0.6 * twist),
+                  "spine_02": (0.4 * (chest - lean) + 3, -1, 0.8 * twist),
+                  "spine_03": (-1, 0, 0.6 * twist), "neck_01": (0.6 * (gaze - chest), 1, -0.6 * twist),
+                  "head": (0.4 * (gaze - chest), 0, -0.4 * twist)}
+        _drive(rotate, "l", (left - 14) / 46, follow)
+        _drive(rotate, "r", (right - 14) / 46, -follow)
+        arms = {"l": (_rx(left, (0.41, 0, -1)), _rx(wrist_l, (0.14, 0, -1))),
+                "r": (_rx(right, (-0.30, 0, -1)), _rx(wrist_r, (-0.08 - 0.007 * right, 0, -1)))}
         legs = grounded["legs"].copy()
         for side, angles in (("l", leading), ("r", trailing)):
             if (side == "l" and t < end) or (side == "r" and t > start):
                 ankle, pole, foot, toe, _ = swing(body, side, *angles(frame), hip_at(body, side, pelvis))
                 legs[side] = ankle, pole, foot, toe, 0.0
         return blend(grounded, {"pelvis": pelvis, "rotate": rotate, "legs": legs, "arms": arms,
-                                "reach": {}, "hands": {"l": 0.17, "r": 0.36}}, mix)
+                                "reach": {}, "hands": {"l": 0.17 - 0.12 * follow, "r": 0.23 - 0.12 * follow}}, mix)
     return 52 / FPS, pose, speed
 
 

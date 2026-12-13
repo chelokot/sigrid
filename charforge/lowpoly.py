@@ -56,7 +56,7 @@ def loft(name, material, stations, bones, cap_start=True, cap_end=True):
     part = Part(name, material, verts, faces, uvs, bones)
     if signed_volume(part) < 0:
         part.faces = [tuple(reversed(f)) for f in part.faces]
-        part.uvs = [tuple(reversed(uv)) for uv in part.uvs]
+        part.uvs[:] = [tuple(reversed(uv)) for uv in part.uvs]
     return part
 
 

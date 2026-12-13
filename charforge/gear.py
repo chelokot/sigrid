@@ -282,6 +282,14 @@ def paint(material, pos, nrm, flow, look):
                 cleft = (0.68 * np.clip(nrm[sel, 1], 0, 1) * np.exp(-(p[:, 0] / 0.018) ** 2) * drop)[:, None]
                 color = color * (1 - cleft) + c["cleft"] * cleft
             out[sel] = color
+        elif name == "brocade":
+            x = uu - 0.5
+            y = (vv * 13) % 1 - 0.5
+            knot = np.abs(np.abs(x) + np.abs(y) * 0.83 - 0.34)
+            thread = np.maximum(np.exp(-(knot / 0.056) ** 2), 0.82 * np.exp(-((np.abs(x) - 0.41) / 0.04) ** 2))
+            bead = np.exp(-((x / 0.093) ** 2 + (y / 0.1) ** 2))
+            base = c["skirt"] + (c["trim"] - c["skirt"]) * thread[:, None]
+            out[sel] = (base + (c["gold"] - base) * bead[:, None]) * (0.91 + 0.15 * _noise(p, 90))[:, None]
         elif name in ("tunic", "skirt", "teal"):
             x, y, z = p.T
             weave = np.sin((x + y + z) * 950) * np.sin((x + y - z) * 950)
@@ -299,7 +307,8 @@ def paint(material, pos, nrm, flow, look):
             grain = 0.068 * np.sin(p @ [29, 68, 153]) + 0.13 * (_noise(p, 99) - 0.5)
             color = c[name] * (0.95 + grain - 0.19 * np.exp(-rim / 0.052))[:, None]
             scuff = np.exp(-((rim - 0.038) / 0.02) ** 2)
-            out[sel] = color + (c["trim"] - color) * (0.18 * scuff)[:, None]
+            stitch = np.exp(-((rim - 0.09) / 0.018) ** 2) * np.clip(1.2 + np.sin(uu * np.pi * 132) * 2, 0, 1)
+            out[sel] = color + (c["trim"] - color) * (0.18 * scuff + 0.36 * stitch)[:, None]
         elif name == "gold":
             highlight = np.clip(nrm[sel] @ [0.27, -0.31, 0.86], -1, 1)
             out[sel] = c[name] * (0.87 + 0.3 * highlight + 0.08 * _noise(p, 82))[:, None]
