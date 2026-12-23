@@ -1,0 +1,151 @@
+use crate::{arms::{Arms, Reach}, asset::Asset, cape::Cape, contact::{Arm, Hull, Veil, region}, motion::Stance, physics::{Chain, Strand, Wind}, skeleton::Skeleton};
+use anyhow::Result;
+use glam::{Mat4, Quat, Vec3};
+
+const SOLE: f32 = 0.012;
+const SINK: f32 = 0.070;
+const TIP: f32 = 9.0;
+const TRUNK: f32 = 0.22;
+const MARGIN: f32 = 0.014;
+
+#[derive(Clone, Copy, Default)]
+pub struct Pose {
+    pub nod: f32,
+    pub sway: f32,
+    pub lean: f32,
+    pub aside: f32,
+    pub ahead: f32,
+    pub scene: f32,
+    pub reaches: [Reach; 2],
+}
+
+pub struct Sigrid {
+    pub skeleton: Skeleton,
+    pub cape: Cape,
+    pub wind: Wind,
+    pub lift: f32,
+    stance: Stance,
+    hull: Hull,
+    limbs: Vec<usize>,
+    reach: Arms,
+    eyes: Vec3,
+    arms: [Arm; 2],
+    chains: [Chain; 3],
+    veil: Veil,
+    spine: [usize; 3],
+    hips: usize,
+}
+
+impl Sigrid {
+    pub fn new(asset: &Asset) -> Result<Self> {
+        let skeleton = Skeleton::new(asset);
+        let hull = Hull::new(asset, &skeleton)?;
+        let lock = Strand { pull: [20.0, 11.0], air: 0.8, margin: 0.012, reach: 0.11, lay: 0.0 };
+        Ok(Self {
+            stance: Stance::new(asset, &skeleton)?,
+            cape: Cape::new(asset, &skeleton)?,
+            wind: Wind { base: Vec3::new(0.7, 0.0, -0.35), gust: 0.4, time: 0.0 },
+            lift: 0.0,
+            reach: Arms::new(&hull, &skeleton),
+            eyes: (Vec3::from_slice(&asset.eyes[0]) + Vec3::from_slice(&asset.eyes[1])) / 2.0,
+            limbs: hull.probes(region::ARM[0] | region::ARM[1] | region::HAND[0] | region::HAND[1]),
+            arms: [Arm::new(&hull, &skeleton, 1, region::CORE), Arm::new(&hull, &skeleton, 0, region::CORE | region::ARM[1] | region::HAND[1])],
+            chains: [
+                Chain::new(&skeleton, &hull, "braid", 10, &Strand { pull: [22.0, 8.0], air: 0.55, margin: 0.025, reach: 0.26, lay: 1.0 }),
+                Chain::new(&skeleton, &hull, "lockl", 5, &lock),
+                Chain::new(&skeleton, &hull, "lockr", 5, &lock),
+            ],
+            veil: Veil::new(&hull, 4),
+            spine: ["spine_03", "neck_01", "head"].map(|n| skeleton.id(n)),
+            hips: skeleton.id("pelvis"),
+            hull,
+            skeleton,
+        })
+    }
+
+    pub fn settle(&mut self, x: f32, z: f32, heading: f32) {
+        self.skeleton.place = Vec3::new(x, 0.0, z);
+        self.skeleton.heading = heading;
+        self.cape.fresh = true;
+        for chain in &mut self.chains {
+            chain.fresh = true;
+        }
+        for arm in &mut self.arms {
+            arm.reset();
+        }
+    }
+
+    fn bend(&mut self, pose: &Pose) {
+        let skeleton = &mut self.skeleton;
+        let (side, ahead) = (Quat::from_rotation_y(skeleton.heading) * Vec3::X, Quat::from_rotation_y(skeleton.heading) * Vec3::Z);
+        let [chest, neck, head] = self.spine;
+        let turn = |skeleton: &mut Skeleton, bone, axis, degrees: f32| skeleton.spin(bone, Quat::from_axis_angle(axis, degrees.to_radians()));
+        for (bone, way) in [(chest, 1.0), (neck, -1.0)] {
+            turn(skeleton, bone, ahead, pose.aside * TIP * way);
+            turn(skeleton, bone, side, pose.ahead * TIP * way);
+        }
+        for (bone, share) in [(chest, TRUNK), (neck, 0.4 * (1.0 - TRUNK)), (head, 0.6 * (1.0 - TRUNK))] {
+            turn(skeleton, bone, Vec3::Y, pose.sway * share);
+            turn(skeleton, bone, side, pose.nod * share);
+            turn(skeleton, bone, ahead, pose.lean * share);
+        }
+        skeleton.refresh(0);
+    }
+
+    fn untangle(&mut self, dt: f32) {
+        self.hull.update(&self.skeleton);
+        let mut clear = true;
+        for arm in &mut self.arms {
+            clear = arm.free(&mut self.hull, &mut self.skeleton, dt, MARGIN);
+            self.hull.sort();
+        }
+        if !clear {
+            for arm in &mut self.arms {
+                arm.hold(&mut self.hull, &mut self.skeleton, MARGIN);
+                self.hull.sort();
+            }
+        }
+        self.arms.iter_mut().for_each(|arm| arm.keep(&self.skeleton));
+        self.hull.follow(&self.skeleton, &self.limbs);
+    }
+
+    pub fn update(&mut self, dt: f32, pose: &Pose) {
+        self.wind.time += dt;
+        self.stance.update(&mut self.skeleton, dt);
+        self.skeleton.place.y = self.lift + SOLE - SINK;
+        self.skeleton.refresh(0);
+        self.bend(pose);
+        let eyes = self.head().transform_point3(self.eyes);
+        self.reach.reach(&mut self.skeleton, eyes, Quat::from_rotation_y(pose.scene), &pose.reaches);
+        self.untangle(dt);
+        for chain in &mut self.chains {
+            chain.update(dt, &self.hull, &mut self.skeleton, &self.wind);
+        }
+        let behind = |bone: usize| {
+            let bone = &self.skeleton.bones[bone];
+            (bone.world * bone.inverse).transform_vector3(-Vec3::Z).normalize()
+        };
+        let chest = behind(self.spine[0]);
+        let back = ((chest + behind(self.hips)) * Vec3::new(1.0, 0.0, 1.0)).normalize();
+        if self.cape.fresh {
+            self.veil.forget();
+        }
+        self.veil.sort(&self.hull, back.x.atan2(back.z), self.skeleton.place, dt);
+        self.cape.update(dt, self.lift, &self.veil, chest.y.max(0.0), &self.skeleton, &self.wind);
+    }
+
+    pub fn closest(&self) -> [f32; 3] {
+        let hull = &self.hull;
+        let least = |probes: u16, rivals: u16| hull.probes(probes).into_iter().map(|i| hull.distance(hull.points[i], rivals).gap).fold(f32::MAX, f32::min);
+        [least(region::HAND[0] | region::HAND[1], region::HEAD), least(region::HAND[0] | region::HAND[1], region::TRUNK | region::LEGS), least(region::HAND[0], region::ARM[1] | region::HAND[1])]
+    }
+
+    pub fn head(&self) -> Mat4 {
+        let head = &self.skeleton.bones[self.spine[2]];
+        head.world * head.inverse
+    }
+
+    pub fn matrices(&self) -> impl Iterator<Item = Mat4> + '_ {
+        self.skeleton.bones.iter().map(|b| b.world * b.inverse)
+    }
+}

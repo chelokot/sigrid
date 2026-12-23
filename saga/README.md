@@ -1,0 +1,82 @@
+# Sigrid Saga
+
+![Portrait](release/Portrait.jpg)
+
+Self-contained successor of the `viewer/` demo: a head fitted to scan-based proportions, real strand hair and fur, layered costume with simulated cloth, a furnished fjord village with sunset, aurora and blizzard, a playable third-person mode and a rendered film.
+
+| Command | Result |
+| --- | --- |
+| `saga/play.sh` | Playable build in Chrome on the discrete GPU |
+| `python3 saga/forge/likeness.py saga/work/base/realistic.npz saga/work/ict/m saga/work/likeness.npz` | Head: facial proportions fitted in the ICT face space, wrapped onto the body mesh, with expressions |
+| `blender -b --python-exit-code 1 -P saga/forge/dump_figure.py -- saga/work` | Body, skin weights, face shapes and distance field |
+| `python3 saga/forge/moves.py` | Motion clips |
+| `python3 saga/forge/faces.py saga/work/faces` | `saga/assets/faces.json`: recorded facial performances (BEAT2 files of the takes named in `TAKES`, their TextGrid and `mat_final.npy` from BEAT2_Tools in `work/faces`) |
+| `python3 -u saga/forge/dress.py` | `saga/assets/sigrid.{json,bin}`: skin, costume, hair, fur, axe |
+| `python3 saga/forge/world.py` | `saga/assets/world/`: sky, props and textures |
+| `saga/film.sh NAME 1920x1080 24 "eyes craft" "axe orbit"` | Film shots rendered on `server`, one browser per quoted group |
+| `python3 saga/forge/score.py saga/work/events.json saga/work/score.wav` | Soundtrack, footsteps taken from the simulation |
+| `saga/cut.sh title.png ../release/SigridSaga.mp4 NAME` | Final cut (needs an ffmpeg with libx264; on Silverblue run it on the host) |
+| `node saga/clear.mjs` | After every `dress.py` and `hull.py`: rewrites the arm keys of the clips so that arms and axe pass the body on a smooth path planned over the whole clip |
+| `python3 saga/forge/grasp.py`, `python3 saga/forge/hull.py` | Finger pose around the axe handle; contact samples of the body, gear and axe |
+| `cd saga && node clip.mjs run,axe && python3 forge/clip.py run,axe 4 1` | Clipping audit: dumps every simulated frame of the named shots (`c_Run` for a bare clip), then checks cloth, limbs, axe and braid against the full-resolution body, joint limits and creased cloth with four workers on every frame |
+| `python3 saga/forge/unrest.py run,fire 4` | Motion audit of the same dumps: hanging things that move harder than the body, gravity and wind can pull them, cloth that shivers back and forth, joints and face shapes that jump for one frame |
+| `python3 saga/forge/watch.py heat.png take_*.mkv` | The same question asked of the finished film: optical flow finds whatever jerks on screen and paints it red (needs `opencv-python-headless`) |
+| `node --test saga/face.test.mjs saga/slide.test.mjs saga/cloth.test.mjs saga/pose.test.mjs saga/unrest.test.mjs saga/game.test.mjs` | Smiles compared with recorded people, foot contact, cloth behaviour, arm contact, unrest and end-to-end control checks (`CDP=http://127.0.0.1:PORT` runs them in an already started Chrome) |
+
+`web/film.js` holds the shots, `web/world.js` the moods, `web/runes.js` the rune stones, `web/sigrid.js` the character, `web/acting.js` the emotions, `web/view.js` accumulation, exposure and tone mapping.
+
+## Face
+
+- `web/acting.js`: a mood (`feel`) or a recorded performance (`perform`). Under both runs a loop of a person who listens in silence: small face, eye, blink and head movements that nobody has to invent.
+- BEAT2 stores faces as FLAME expressions computed from ARKit weights with a fixed 51 x 103 matrix of rank 51. `forge/faces.py` inverts it, which returns the original weights with zero residual, all of them between 0 and 1. Every person's resting face is subtracted, then the weights drive the ICT shapes.
+- The moods follow 3.7 hours of silence from 25 people: in a broad smile the brows sink (median 0.22) and the outer brows stay down, the cheeks rise (0.36) and the corners of the mouth differ by 0.015. `face.test.mjs` holds the smiles to the limits of these recordings.
+- The pupils look 4.5 degrees outwards from the line of sight, as the measured angle kappa of real eyes (about 5 degrees); lips are sealed at rest; the lower lids rise with the cheeks.
+
+## Mask
+
+`./mask-native.sh` turns Sigrid into a live mask: she repeats the face, the hands with every finger and the turns of the person in front of the webcam, and the picture becomes the camera "Sigrid" for Telegram, Zoom, a browser or OBS. A native Rust program without a browser or a window. Start the mask first, then choose the camera. Keys in its terminal: B background, G green background, C learn the calm pose again, L learn the face again (10 seconds, needed once per person), Q quit.
+
+- `camera.sh` builds and loads the v4l2loopback module for the running kernel (asks for the password after every reboot). `native/src/camera.rs` finds the webcam and the loopback device by their drivers.
+- Trackers, all local, on CUDA through ONNX Runtime (`native/src/watch.rs`): GLR-Small of Google GNM v4 for 729 face points, InstantHMR for the body and its turn, FAH-S with its palm detector for 21 joints per hand. The last two are licensed for non-commercial use only.
+- `face.rs` fits the GNM head with 68 one-sided muscles to the face points (Gauss-Newton, points weighted by the network's own uncertainty). A person is an identity, a calm face and a residual, stored in `~/.local/share/sigrid/person.bin`.
+- `lids.rs`: the face network evens the two eyes out, so a wink almost disappears. `eyes.onnx` looks at each eye alone; it was trained on blinks, where both eyes agree (`native/tools/eyenet.py`).
+- `puppet.rs`: muscles to Sigrid's shapes. The table is a least squares fit between the two heads (`native/tools/match.py`). The gap between the lips is measured in millimetres and reproduced exactly, so p, b and m really close the mouth.
+- `arms.rs`: the palm keeps its place in the picture relative to the face, the elbow follows the body network, every finger bone follows its own joint. `contact.rs` keeps hands out of the head, the body and each other.
+- Speed: every network keeps its own thread for its whole life and warms up one after another, because a recorded CUDA graph belongs to one thread and cannot be recorded while another network runs. Run the mask only from the `release` profile: without inlining across modules cropping is about six times slower. Hands count as clean only if `examples/audit.rs` reports 0 deep frames at 0.0333, 0.05 and 0.06 s steps.
+- `scene.rs` replays the draw calls recorded from the web version (`native/capture.mjs`) in OpenGL ES through EGL, `stage.rs` feeds them the live pose. After a change of shaders, costume or `FRAME` in `web/mask.js` run `node native/capture.mjs` again.
+- Checks: `cargo test` (physics against the web original, kernel codes), `cargo run --example audit -- SIGHTS:FRAME` (hands against the body on every frame), `cargo run --example act` (pictures from recorded sights), `cargo run --example rehearse` (speed on recorded frames).
+
+### Setting it up
+
+Weights, recordings, renders and everything the scripts generate stay out of git.
+
+1. Models go to `work/models`, prepared ONNX files to `work/models/weights`: [GNM and GLR](https://github.com/google/GNM) (`69a73d4`), [FAH](https://github.com/noahcao/FAH) (`4c0902a`), [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR). `pip install -r native/tools/requirements.txt` gives the Python side and the CUDA libraries.
+2. From this folder: `native/tools/fahexport.py` and `detexport.py` export the hand networks, `half.py` turns a network into half precision. `anatomy.py` writes the face muscles for `face.rs` and runs from `work`, as do the other tools that read `track/`.
+3. `eyes.onnx` is trained on a recording of the person: `record.sh`, `eyecut.py`, `eyenet.py`.
+4. `node native/capture.mjs` records the scene, `node native/golden.mjs` the reference motion for `cargo test`.
+5. `cargo build --release` in `native`, then copy `target/release/sigrid` and the `libonnxruntime_providers_*.so` next to it to `~/.cache/sigrid-native/run`.
+
+The browser version is still there as `./mask.sh`: MediaPipe in `web/tracker.js`, `web/puppet.js`, `web/mask.js`. A test browser must run without access to real cameras: `--use-fake-ui-for-media-stream` alone opens the webcam.
+
+## Cloth
+
+- `web/cape.js`: the cape. A directed drape (`drape`) decides where the cape should be: deep folds from the shoulders, tilt and hem wave growing with airspeed, resting on the back when she stoops and on the snow when she crouches. An XPBD cloth cut from a flat pattern follows it with inertia, so the shape is always readable and the motion is still physical.
+- `web/physics.js`: the skirt (`Cloth`), the leather strips lying on it (`Overlay`), the braid (`Chain`). The braid is a damped spring chain whose behaviour does not depend on the time step; contact takes speed away and never adds any. The skirt keeps folds after bending (plastic creases that fade over nine seconds) and damps relative motion between neighbours like friction inside a weave. When a thigh rises, the panel over it keeps its length and folds forward from the waist (`unfold`) instead of being squeezed under the belt.
+- `web/contact.js`: contact. `Hull` is the posed body as oriented samples, `Veil` a height field of everything the cape must stay behind, `Arm` and `Weapon` move limbs and the axe out of the body when `clear.mjs` could not foresee the contact, `fold` bends an arm or a leg towards a goal.
+- `web/fabric.js`, `web/gear.js`: thick rolled hems, fibre layers over the wool, sheen and wrinkles driven by the measured compression of the cloth.
+
+Read while building it: [Fabric flyaways, SIGGRAPH Asia 2026](https://graphics.unizar.es/projects/Khattar2026FabricFlyaways/), [Fabric 101 for Wrinkles, SIGGRAPH Asia 2026](https://arxiv.org/abs/2609.13707), [Self-supervised Garment Dynamics with Persistent Wrinkles](https://arxiv.org/abs/2606.25065), [Estevez and Kulla, sheen](https://blog.selfshadow.com/publications/s2017-shading-course/imageworks/s2017_pbs_imageworks_sheen.pdf). None of their code is used.
+
+`LOOK` in `forge/likeness.py` holds the facial proportions as ratios. They were chosen from average measurements over photographs of many people; no single person is reproduced. Body proportions follow the ANSUR II female averages.
+
+## Sources
+
+| Source | Used for | Licence |
+| --- | --- | --- |
+| Blender Studio Human Base Meshes 1.4.1 | Body mesh | CC0 |
+| USC ICT-FaceKit (light) | Face shape space and expressions | MIT, © 2020 USC Institute for Creative Technologies |
+| BEAT2 (Liu et al., EMAGE, CVPR 2024) | Facial performances, 4 excerpts of face, eye and head motion | Apache 2.0 |
+| Quaternius Universal Animation Library 1 and 2 | Combat, crouch, sit, idle | CC0 |
+| ACCAD Motion Capture Lab, The Ohio State University | Walk and run | CC BY 3.0 |
+| Poly Haven | Sky, props, trees, textures | CC0 |
+| ANSUR II | Body proportions | US Army public data |
