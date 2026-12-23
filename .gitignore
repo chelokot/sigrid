@@ -6,4 +6,10 @@ output/sigrid/*.fbx
 output/sigrid/*.glb
 game/baked/
 node_modules/
-release/
+/release/
+saga/work/
+saga/assets/
+saga/release/*
+!saga/release/Portrait.jpg
+!saga/release/Village.jpg
+target/
