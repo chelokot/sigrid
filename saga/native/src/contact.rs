@@ -16,6 +16,7 @@ const CELL: f32 = 0.034;
 const SIDE: usize = 96;
 pub const FAR: f32 = 0.080;
 const REACH: f32 = 0.022;
+const SPARSE: f32 = 0.030;
 const NEAREST: f32 = 0.022;
 const NONE: u32 = u32::MAX;
 
@@ -26,7 +27,7 @@ pub fn smoothstep(x: f32, low: f32, high: f32) -> f32 {
 
 pub struct Hull {
     pub rest: Vec<Vec3>,
-    aim: Vec<Vec3>,
+    pub aim: Vec<Vec3>,
     joint: Vec<[u8; 4]>,
     weight: Vec<[f32; 4]>,
     pub region: Vec<u16>,
@@ -201,6 +202,13 @@ impl Hull {
         Touch { gap: (f / sum).max(-r), normal: normal.normalize_or_zero(), near }
     }
 
+    pub fn touch(&self, at: Vec3, mask: u16) -> Touch {
+        let touch = self.distance(at, mask);
+        let far = self.points.get(touch.near).map_or(0.0, |near| near.distance(at));
+        let astray = far > SPARSE && touch.gap.abs() < far / 2.0;
+        Touch { gap: if astray { (far * far - SPARSE * SPARSE).sqrt().max(touch.gap.abs()) } else { touch.gap }, ..touch }
+    }
+
     fn renew(&mut self) {
         self.room.fill((Vec3::ZERO, 0.0));
     }
@@ -213,7 +221,7 @@ impl Hull {
         }
         let (mut free, mut deepest) = (CELL, None);
         for &rival in rivals {
-            let touch = self.distance(at, rival);
+            let touch = self.touch(at, rival);
             let (margin, far) = self.region.get(touch.near).map_or((0.0, CELL), |&near| (margin(near), self.points[touch.near].distance(at)));
             let depth = margin - touch.gap;
             free = free.min(if depth < 0.0 { far } else { NEAREST });

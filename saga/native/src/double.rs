@@ -82,32 +82,36 @@ impl Double {
     }
 
     pub fn follow(&mut self, sight: &Sight, image: &Image, dt: f32) -> Result<()> {
-        match &sight.marks {
-            Some(marks) => {
-                let fresh = self.reader.place.is_none();
-                self.reader.fit(&self.anatomy, &self.person, marks, if fresh { 8 } else { 2 }, !fresh);
+        let tongue = &mut self.tongue;
+        std::thread::scope(|scope| {
+            let licking = sight.marks.as_ref().map(|marks| scope.spawn(|| tongue.see(image, marks)));
+            match &sight.marks {
+                Some(marks) => {
+                    let fresh = self.reader.place.is_none();
+                    self.reader.fit(&self.anatomy, &self.person, marks, if fresh { 8 } else { 2 }, !fresh);
+                }
+                None => self.reader = Reader::default(),
             }
-            None => self.reader = Reader::default(),
-        }
-        if let (Some(Lesson::Watching { age, last, calm, turned }), Some(marks)) = (&mut self.lesson, &sight.marks) {
-            *age += dt;
-            if *age - *last > PAUSE {
-                *last = *age;
-                if *age < QUIET { calm } else { turned }.push(marks.clone());
+            if let (Some(Lesson::Watching { age, last, calm, turned }), Some(marks)) = (&mut self.lesson, &sight.marks) {
+                *age += dt;
+                if *age - *last > PAUSE {
+                    *last = *age;
+                    if *age < QUIET { calm } else { turned }.push(marks.clone());
+                }
             }
-        }
-        let masked = sight.marks.is_none() && sight.hands.iter().any(Option::is_some);
-        if let Some(body) = sight.body.as_ref().filter(|_| !masked) {
-            self.puppet.trunk(body, sight.marks.as_ref().map(|_| self.reader.sway()), dt * 2.0);
-        }
-        let lids = self.lids.open(image, &self.reader, &self.person)?;
-        self.puppet.follow(&self.person, sight.marks.as_ref().map(|marks| (&self.reader, marks)), &sight.hands, lids, dt);
-        if let Some(marks) = &sight.marks {
-            self.puppet.tongue.follow(self.tongue.see(image, marks)?, dt);
-        }
-        let eyes = self.reader.eyes(&self.person).map(|p| p.as_vec3());
-        self.gestures.follow(&sight.hands, eyes, sight.body.as_ref(), (FOCAL as f32, CENTRE.as_vec2()), dt);
-        Ok(())
+            let masked = sight.marks.is_none() && sight.hands.iter().any(Option::is_some);
+            if let Some(body) = sight.body.as_ref().filter(|_| !masked) {
+                self.puppet.trunk(body, sight.marks.as_ref().map(|_| self.reader.sway()), dt * 2.0);
+            }
+            let lids = self.lids.open(image, &self.reader, &self.person)?;
+            self.puppet.follow(&self.person, sight.marks.as_ref().map(|marks| (&self.reader, marks)), &sight.hands, lids, dt);
+            if let Some(licking) = licking {
+                self.puppet.tongue.follow(licking.join().unwrap()?, dt);
+            }
+            let eyes = self.reader.eyes(&self.person).map(|p| p.as_vec3());
+            self.gestures.follow(&sight.hands, eyes, sight.body.as_ref(), (FOCAL as f32, CENTRE.as_vec2()), dt);
+            Ok(())
+        })
     }
 
     pub fn live(&mut self, dt: f32) -> Mime {

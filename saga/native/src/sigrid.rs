@@ -152,7 +152,7 @@ impl Sigrid {
 
     pub fn closest(&self) -> [f32; 3] {
         let hull = &self.hull;
-        let touches = |probes: u16, rivals: u16| hull.probes(probes).into_iter().map(move |i| hull.distance(hull.points[i], rivals));
+        let touches = |probes: u16, rivals: u16| hull.probes(probes).into_iter().map(move |i| hull.touch(hull.points[i], rivals));
         let [head, trunk] = touches(region::HAND[0] | region::HAND[1], region::CORE).fold([FAR; 2], |[head, trunk], touch| match hull.region.get(touch.near) {
             Some(&region::HEAD) => [head.min(touch.gap), trunk],
             _ => [head, trunk.min(touch.gap)],

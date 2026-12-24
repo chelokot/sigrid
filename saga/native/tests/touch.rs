@@ -7,6 +7,7 @@ const LENS: (f32, Vec2) = (900.0, Vec2::new(640.0, 360.0));
 const EYES: Vec3 = Vec3::new(0.0, -0.05, 0.6);
 const CLOSE: f32 = 0.018;
 const GRAZE: f32 = 0.003;
+const ASTRAY: f32 = 0.08;
 const DEEP: usize = 10;
 const SPOTS: [(&str, Vec2); 5] = [("nose", Vec2::new(0.0, 0.040)), ("mouth", Vec2::new(-0.015, 0.075)), ("cheek", Vec2::new(-0.045, 0.055)), ("chin", Vec2::new(-0.005, 0.110)), ("brow", Vec2::new(-0.030, -0.020))];
 
@@ -69,5 +70,22 @@ fn finger_lands_where_it_points() {
         let off = tip.truncate().distance(spot * Vec2::new(1.0, -1.0));
         assert!(least > -0.001, "{name}: the hand is {least:.4} inside");
         assert!(off < CLOSE, "{name}: {off:.3} away, at {tip:.3}");
+    }
+}
+
+#[test]
+fn finger_glides_to_the_nose() {
+    let asset = asset();
+    let mut sigrid = Sigrid::new(&asset).unwrap();
+    let mut gestures = Gestures::default();
+    for step in 0..180 {
+        let spot = Vec2::new(-0.40 * (1.0 - step as f32 / 150.0).max(0.0), 0.040);
+        gestures.follow(&[None, Some(pointing(spot))], Some(EYES), None, LENS, STEP);
+        sigrid.update(STEP, &Pose { reaches: gestures.update(STEP), ..Pose::default() });
+        let bone = &sigrid.skeleton.bones[sigrid.skeleton.id("index_03_r")].world;
+        let eyes = sigrid.head().transform_point3((Vec3::from_slice(&asset.eyes[0]) + Vec3::from_slice(&asset.eyes[1])) / 2.0);
+        let off = ((bone.w_axis + bone.y_axis.normalize() * 0.018).truncate() - eyes).truncate().distance(spot * Vec2::new(1.0, -1.0));
+        assert!(step < 30 || off < ASTRAY, "step {step}: {off:.3} away from {spot:.3}");
+        assert!(sigrid.closest()[0] > -0.001, "step {step}: inside");
     }
 }

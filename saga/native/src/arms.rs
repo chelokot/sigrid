@@ -27,6 +27,10 @@ const TURN: Noise = Noise { floor: 0.6, size: 0.035 };
 const SURE: [f32; 2] = [0.55, 0.97];
 const TRUST: f32 = 0.08;
 const ELBOW: Noise = Noise { floor: 0.5, size: 0.012 };
+const WAIST: f32 = 1.05;
+const LANES: usize = 8;
+const FAINT: f32 = 0.001;
+const LAZY: f32 = 0.02;
 const LEAD: f32 = 0.020;
 const PAD: f32 = 0.010;
 const SWING: f32 = 1.1;
@@ -142,13 +146,11 @@ impl Gestures {
             track.anchor = track.goal.palm_at - track.wrist;
             let long = |j: usize| solid[j].distance(solid[0]);
             let first = TIPS.map(long).into_iter().fold(0.0, f32::max);
-            let shares = TIPS.map(|j| over(j) * ((long(j) - first) / LEAD).exp());
+            let shares = TIPS.map(|j| (over(j) + FAINT) * ((long(j) - first) / LEAD).exp());
             let all: f32 = shares.iter().sum();
-            if all > 0.3 {
-                let mark = TIPS.iter().zip(shares).map(|(&j, share)| across(hand.flat[j]) * share).sum::<Vec2>() / all * Vec2::new(1.0, -1.0);
-                track.goal.mark = track.mark.next(mark.extend(SKIN), [PLACE; 3], dt);
-                track.goal.shares = std::array::from_fn(|k| track.shares[k].next(shares[k] / all, CONTACT, dt));
-            }
+            let mark = TIPS.iter().zip(shares).map(|(&j, share)| across(hand.flat[j]) * share).sum::<Vec2>() / all * Vec2::new(1.0, -1.0);
+            track.goal.mark = track.mark.next(mark.extend(SKIN), [PLACE; 3], dt);
+            track.goal.shares = std::array::from_fn(|k| track.shares[k].next(shares[k] / all, CONTACT, dt));
             track.goal.palm = Mat3::from_quat(track.turn.next(turn, TURN.thick(trust), dt));
             track.goal.grip = track.feel.follow(&solid, palm, side, trust, dt);
         }
@@ -218,46 +220,72 @@ pub struct Arms {
     berths: [Berth; 2],
 }
 
+type Lanes = [[f32; LANES]; 3];
+
 struct Shell {
     bone: usize,
-    points: Vec<Vec3>,
+    points: Vec<Lanes>,
+    aims: Vec<Lanes>,
+}
+
+fn lanes(list: &[Vec3], blank: Vec3) -> Vec<Lanes> {
+    list.chunks(LANES).map(|some| [0, 1, 2].map(|axis| std::array::from_fn(|k| some.get(k).unwrap_or(&blank)[axis]))).collect()
 }
 
 impl Shell {
     fn new(hull: &Hull, skeleton: &Skeleton, bone: &str, mask: u16) -> Self {
-        Self { bone: skeleton.id(bone), points: hull.probes(mask).into_iter().map(|i| hull.rest[i]).collect() }
+        let probes: Vec<usize> = hull.probes(mask).into_iter().filter(|&i| hull.rest[i].y > WAIST).collect();
+        let pick = |list: &[Vec3]| probes.iter().map(|&i| list[i]).collect::<Vec<_>>();
+        Self { bone: skeleton.id(bone), points: lanes(&pick(&hull.rest), Vec3::splat(1e3)), aims: lanes(&pick(&hull.aim), Vec3::ZERO) }
     }
 
-    fn clears(&self, skeleton: &Skeleton, mut balls: impl Iterator<Item = (Vec3, f32)>) -> bool {
+    fn depth(&self, skeleton: &Skeleton, at: Vec3, size: f32) -> f32 {
         let bone = &skeleton.bones[self.bone];
-        let local = (bone.world * bone.inverse).inverse();
-        balls.all(|(at, room)| {
-            let at = local.transform_point3(at);
-            self.points.iter().all(|p| p.distance_squared(at) > (room + ROOM) * (room + ROOM))
-        })
+        let at = (bone.world * bone.inverse).inverse().transform_point3(at);
+        let (mut near, mut side) = ([f32::MAX; LANES], [0.0; LANES]);
+        for ([x, y, z], [u, v, w]) in self.points.iter().zip(&self.aims) {
+            for k in 0..LANES {
+                let (x, y, z) = (at.x - x[k], at.y - y[k], at.z - z[k]);
+                let far = x * x + y * y + z * z;
+                let closer = far < near[k];
+                side[k] = if closer { x * u[k] + y * v[k] + z * w[k] } else { side[k] };
+                near[k] = if closer { far } else { near[k] };
+            }
+        }
+        let (near, side) = near.into_iter().zip(side).fold((f32::MAX, 0.0), |a, b| if b.0 < a.0 { b } else { a });
+        (size - near.sqrt().copysign(side)).max(0.0)
     }
 
     fn way_out(&self, skeleton: &Skeleton, at: Vec3, size: f32, ahead: Vec3) -> Option<f32> {
         let bone = &skeleton.bones[self.bone];
         let local = (bone.world * bone.inverse).inverse();
         let (from, way) = (local.transform_point3(at), local.transform_vector3(ahead).normalize());
-        let meets = self.points.iter().filter_map(|&p| {
-            let far = (p - from).dot(way);
-            let room = size * size - (p - from).length_squared() + far * far;
-            (room > 0.0).then(|| far + room.sqrt())
-        });
-        meets.reduce(f32::max)
+        let mut most = [f32::MIN; LANES];
+        for [x, y, z] in &self.points {
+            for k in 0..LANES {
+                let (x, y, z) = (x[k] - from.x, y[k] - from.y, z[k] - from.z);
+                let far = x * way.x + y * way.y + z * way.z;
+                let room = size * size - (x * x + y * y + z * z) + far * far;
+                let out = if room > 0.0 { far + room.max(0.0).sqrt() } else { f32::MIN };
+                most[k] = if out > most[k] { out } else { most[k] };
+            }
+        }
+        Some(most.into_iter().fold(f32::MIN, f32::max)).filter(|&out| out > f32::MIN)
     }
 }
 
-fn least(clear: impl Fn(f32) -> bool) -> f32 {
-    if clear(0.0) {
-        return 0.0;
-    }
-    (0..12).fold([0.0, 1.0], |[low, high], _| {
-        let middle = (low + high) / 2.0;
-        if clear(middle) { [low, middle] } else { [middle, high] }
-    })[1]
+fn gentlest<const N: usize>(most: f32, effort: f32, harm: impl Fn(f32) -> f32) -> (f32, f32) {
+    let tries: [(f32, f32, f32); N] = std::array::from_fn(|k| {
+        let share = k as f32 / (N - 1) as f32;
+        let harm = harm(share);
+        (share, harm, harm + most * share * effort)
+    });
+    let best = tries.iter().fold(f32::MAX, |least, a| least.min(a.2));
+    let (sum, share, harm) = tries.iter().fold((0.0, 0.0, 0.0), |(sum, share, harm), a| {
+        let weight = ((best - a.2) / BLEND).exp();
+        (sum + weight, share + a.0 * weight, harm + a.1 * weight)
+    });
+    (share / sum, harm / sum)
 }
 
 fn basis(along: Vec3, hinge: Vec3) -> Mat3 {
@@ -284,7 +312,7 @@ impl Arms {
                 home: [basis((mid - root).normalize(), hinge), basis((tip - mid).normalize(), hinge), frame(&knuckles.map(at))],
             }
         });
-        let berths = [Berth::new(hull, skeleton, "spine_03", region::TRUNK, 1.05, PALM[0]), Berth::new(hull, skeleton, "head", region::HEAD, 0.0, PALM[1])];
+        let berths = [Berth::new(hull, skeleton, "spine_03", region::TRUNK, WAIST, PALM[0]), Berth::new(hull, skeleton, "head", region::HEAD, 0.0, PALM[1])];
         Self { limbs, berths, face: Shell::new(hull, skeleton, "head", region::HEAD), trunk: Shell::new(hull, skeleton, "spine_03", region::TRUNK) }
     }
 
@@ -300,7 +328,7 @@ impl Arms {
                 let palm = Mat3::from_quat(scene) * reach.palm;
                 let at = eyes + scene * reach.palm_at;
                 let calm: Vec<Quat> = limb.all().map(|b| skeleton.bones[b].turn).collect();
-                limb.reach(skeleton, &self.trunk, at, scene, palm, reach);
+                limb.reach(skeleton, None, at, scene, palm, reach);
                 let touching = limb.touching(skeleton, &reach.shares);
                 let hang = touching - limb.middle(skeleton);
                 let (mark, ahead) = (eyes + scene * reach.mark, scene * Vec3::Z);
@@ -308,7 +336,7 @@ impl Arms {
                 let (swing, out) = if touch > 0.0 { self.part(skeleton, limb, touching, tip, ahead) } else { (Quat::IDENTITY, 0.0) };
                 let (swing, tip) = (Quat::IDENTITY.slerp(swing, touch), tip + ahead * out * touch);
                 let at = self.berths.iter().fold(tip - swing * hang, |at, berth| at.lerp(berth.clear(skeleton, at), 1.0 - touch));
-                limb.reach(skeleton, &self.trunk, at, scene, Mat3::from_quat(swing) * palm, reach);
+                limb.reach(skeleton, Some(&self.trunk), at, scene, Mat3::from_quat(swing) * palm, reach);
                 limb.settle(skeleton, &calm, reach.share);
             }
         }
@@ -318,18 +346,12 @@ impl Arms {
         let balls = limb.balls(skeleton);
         let away = Quat::from_rotation_arc((limb.middle(skeleton) - touching).normalize(), ahead);
         let most = away.angle_between(Quat::IDENTITY).min(SWING);
-        let tries = [0.0, 0.25, 0.5, 0.75, 1.0].map(|share: f32| {
+        let (share, out) = gentlest::<5>(most, EFFORT, |share| {
             let turn = Quat::IDENTITY.rotate_towards(away, most * share);
             let out = balls.iter().flat_map(|&(at, room)| [&self.face, &self.trunk].map(|shell| shell.way_out(skeleton, tip + turn * (at - touching), room + ROOM, ahead)));
-            let out = out.flatten().fold(0.0, f32::max);
-            (share, out, out + most * share * EFFORT)
+            out.flatten().fold(0.0, f32::max)
         });
-        let best = tries.iter().fold(f32::MAX, |least, a| least.min(a.2));
-        let (sum, share, out) = tries.iter().fold((0.0, 0.0, 0.0), |(sum, share, out), a| {
-            let weight = ((best - a.2) / BLEND).exp();
-            (sum + weight, share + a.0 * weight, out + a.1 * weight)
-        });
-        (Quat::IDENTITY.rotate_towards(away, most * share / sum), out / sum)
+        (Quat::IDENTITY.rotate_towards(away, most * share), out)
     }
 }
 
@@ -338,7 +360,7 @@ impl Limb {
         self.bones.iter().copied().chain(self.fingers.all())
     }
 
-    fn reach(&self, skeleton: &mut Skeleton, trunk: &Shell, at: Vec3, scene: Quat, palm: Mat3, reach: &Reach) {
+    fn reach(&self, skeleton: &mut Skeleton, trunk: Option<&Shell>, at: Vec3, scene: Quat, palm: Mat3, reach: &Reach) {
         let [upper, lower, hand] = self.bones;
         let root = skeleton.point(upper);
         let (u, l) = (root.distance(skeleton.point(lower)), skeleton.point(lower).distance(skeleton.point(hand)));
@@ -349,13 +371,17 @@ impl Limb {
         let span = if far > most * 0.9 { most * (0.9 + 0.1 * (1.0 - (-(far / most - 0.9) / 0.1).exp())) } else { far.max((u - l).abs() + 0.08) };
         let pole = (scene * reach.elbow + Vec3::NEG_Y * 0.06).reject_from_normalized(along).normalize();
         let ahead = (u * u - l * l + span * span) / (2.0 * span);
-        let aside = ((root - skeleton.point(trunk.bone)).normalize() + Vec3::NEG_Y * 0.3).reject_from_normalized(along).normalize();
-        let spread = |share: f32| Quat::IDENTITY.slerp(Quat::from_rotation_arc(pole, aside), share) * pole;
         let bent = |pole: Vec3| along * ahead + pole * (u * u - ahead * ahead).max(0.0).sqrt();
-        let pole = spread(least(|share| {
-            let elbow = bent(spread(share));
-            trunk.clears(skeleton, [0.0, 0.25, 0.5, 0.75].into_iter().map(|part| (root + elbow.lerp(along * span, part), SLEEVE)))
-        }));
+        let pole = trunk.map_or(pole, |trunk| {
+            let aside = ((root - skeleton.point(trunk.bone)).normalize() + Vec3::NEG_Y * 0.3).reject_from_normalized(along).normalize();
+            let aside = Quat::from_rotation_arc(pole, aside);
+            let spread = |share: f32| Quat::IDENTITY.slerp(aside, share) * pole;
+            let (share, _) = gentlest::<9>(aside.angle_between(Quat::IDENTITY), LAZY, |share| {
+                let elbow = bent(spread(share));
+                [0.25, 0.5, 0.75].into_iter().map(|part| trunk.depth(skeleton, root + elbow.lerp(along * span, part), SLEEVE)).fold(0.0, f32::max)
+            });
+            spread(share)
+        });
         let elbow = bent(pole);
         let hinge = along.cross(-pole);
         let (first, second) = (elbow.normalize(), (along * span - elbow).normalize());
@@ -383,8 +409,8 @@ impl Limb {
 
     fn balls(&self, skeleton: &Skeleton) -> Vec<(Vec3, f32)> {
         let wrist = skeleton.point(self.bones[2]);
-        let fingers = (0..5).flat_map(|finger| self.fingers.parts(skeleton, finger)).flat_map(|(ends, room)| ends.map(|at| (at, room)));
-        let palm = self.fingers.roots().map(|bone| ((wrist + skeleton.point(bone)) / 2.0, WIDTH));
+        let fingers = (0..5).flat_map(|finger| self.fingers.parts(skeleton, finger)).map(|(ends, room)| (ends[1], room));
+        let palm = self.fingers.roots().map(|bone| skeleton.point(bone)).flat_map(|root| [(root, WIDTH), ((wrist + root) / 2.0, WIDTH)]);
         fingers.chain(palm).chain([(wrist, WIDTH)]).collect()
     }
 
