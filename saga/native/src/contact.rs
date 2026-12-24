@@ -205,27 +205,34 @@ impl Hull {
         self.room.fill((Vec3::ZERO, 0.0));
     }
 
-    fn intrusion(&mut self, i: usize, mask: u16, margin: fn(u16) -> f32) -> Option<(f32, Touch)> {
+    fn intrusion(&mut self, i: usize, rivals: &[u16], margin: fn(u16) -> f32) -> Option<(f32, Touch)> {
         self.place(i);
         let (at, (from, room)) = (self.points[i], self.room[i]);
         if from.distance(at) < room {
             return None;
         }
-        let touch = self.distance(at, mask);
-        let (margin, far) = self.region.get(touch.near).map_or((0.0, CELL), |&near| (margin(near), self.points[touch.near].distance(at).min(CELL)));
-        let depth = margin - touch.gap;
-        self.room[i] = (at, if depth < 0.0 { far - NEAREST } else { 0.0 });
-        (depth > 0.0).then_some((depth, touch))
+        let (mut free, mut deepest) = (CELL, None);
+        for &rival in rivals {
+            let touch = self.distance(at, rival);
+            let (margin, far) = self.region.get(touch.near).map_or((0.0, CELL), |&near| (margin(near), self.points[touch.near].distance(at)));
+            let depth = margin - touch.gap;
+            free = free.min(if depth < 0.0 { far } else { NEAREST });
+            if depth > deepest.as_ref().map_or(0.0, |&(most, _)| most) {
+                deepest = Some((depth, touch));
+            }
+        }
+        self.room[i] = (at, free - NEAREST);
+        deepest
     }
 
-    fn fits(&mut self, probes: &[usize], mask: u16, margin: fn(u16) -> f32) -> bool {
-        probes.iter().all(|&i| self.intrusion(i, mask, margin).is_none())
+    fn fits(&mut self, probes: &[usize], rivals: &[u16], margin: fn(u16) -> f32) -> bool {
+        probes.iter().all(|&i| self.intrusion(i, rivals, margin).is_none())
     }
 
-    pub fn deepest(&mut self, probes: &[usize], mask: u16, margin: fn(u16) -> f32, aside: Vec3) -> Option<Vec3> {
+    pub fn deepest(&mut self, probes: &[usize], rivals: &[u16], margin: fn(u16) -> f32, aside: Vec3) -> Option<Vec3> {
         let (mut worst, mut push) = (0.0, None);
         for &i in probes {
-            let Some((depth, touch)) = self.intrusion(i, mask, margin) else { continue };
+            let Some((depth, touch)) = self.intrusion(i, rivals, margin) else { continue };
             if depth > worst {
                 worst = depth;
                 let share = 1.4 * smoothstep(touch.normal.dot(aside), 0.05, 0.55);
@@ -265,7 +272,7 @@ pub struct Arm {
     pub bones: [usize; 3],
     pub hinge: Vec3,
     probes: Vec<usize>,
-    rivals: u16,
+    rivals: &'static [u16],
     offset: Vec3,
     aside: Vec3,
     goal: Vec3,
@@ -293,7 +300,7 @@ struct Stand {
 }
 
 impl Arm {
-    pub fn new(hull: &Hull, skeleton: &Skeleton, side: usize, rivals: u16) -> Self {
+    pub fn new(hull: &Hull, skeleton: &Skeleton, side: usize, rivals: &'static [u16]) -> Self {
         let letter = ["l", "r"][side];
         let bones = ["upperarm", "lowerarm", "hand"].map(|n| skeleton.id(&format!("{n}_{letter}")));
         let [from, to] = [bones[0], bones[1]].map(|b| skeleton.bones[b].rest.w_axis.truncate());

@@ -62,7 +62,7 @@ impl Asset {
         Ok(Self { folder: folder.into(), arrays, bytes, bones, moving, clips, shapes, eyes, faces })
     }
 
-    fn span(&self, name: &str, size: usize) -> Result<&[u8]> {
+    pub fn span(&self, name: &str, size: usize) -> Result<&[u8]> {
         let entry = self.arrays.get(name).with_context(|| format!("no array {name}"))?;
         Ok(&self.bytes[entry.offset..entry.offset + entry.shape.iter().product::<usize>() * size])
     }

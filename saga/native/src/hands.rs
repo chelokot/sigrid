@@ -23,6 +23,19 @@ pub struct Hand {
     pub sure: f32,
 }
 
+const FLESH: f32 = 0.2;
+const BACK: [usize; 9] = [0, 1, 2, 5, 7, 11, 15, 19, 17];
+
+impl Hand {
+    pub fn covers(&self, at: Vec2, border: f32) -> f32 {
+        let ends = || BACK.into_iter().zip(BACK.into_iter().cycle().skip(1)).map(|(a, b)| (self.flat[a] - at, self.flat[b] - at));
+        let inside = ends().filter(|(a, b)| (a.y > 0.0) != (b.y > 0.0) && a.x + (b.x - a.x) * a.y / (a.y - b.y) > 0.0).count() % 2 == 1;
+        let edge = ends().map(|(a, b)| a.lerp(b, (-a.dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0)).length()).fold(f32::MAX, f32::min);
+        let flesh = self.flat[5].distance(self.flat[17]) * FLESH;
+        ((if inside { edge } else { -edge } + flesh) / border).clamp(0.0, 1.0)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Area {
     pub centre: Vec2,

@@ -59,7 +59,7 @@ impl Sigrid {
             reach: Arms::new(&hull, &skeleton),
             eyes: (Vec3::from_slice(&asset.eyes[0]) + Vec3::from_slice(&asset.eyes[1])) / 2.0,
             limbs: hull.probes(region::ARM[0] | region::ARM[1] | region::HAND[0] | region::HAND[1]),
-            arms: [Arm::new(&hull, &skeleton, 1, region::CORE), Arm::new(&hull, &skeleton, 0, region::CORE | region::ARM[1] | region::HAND[1])],
+            arms: [Arm::new(&hull, &skeleton, 1, &[region::CORE]), Arm::new(&hull, &skeleton, 0, &[region::CORE, region::ARM[1] | region::HAND[1]])],
             chains: [
                 Chain::new(&skeleton, &hull, "braid", 10, &Strand { pull: [22.0, 8.0], air: 0.55, margin: 0.025, reach: 0.26, lay: 1.0 }),
                 Chain::new(&skeleton, &hull, "lockl", 5, &lock),

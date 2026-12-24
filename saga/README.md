@@ -13,7 +13,7 @@ git clone --single-branch https://github.com/chelokot/sigrid
 sigrid/saga/play.sh
 ```
 
-The first start downloads the built model (105 MB) from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-1) with `fetch.sh`, then opens Chrome or prints the address to open. Built files stay out of git; `pack.sh` makes the packs, `packs.sha256` pins them.
+The first start downloads the built model (105 MB) from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-2) with `fetch.sh`, then opens Chrome or prints the address to open. Built files stay out of git; `pack.sh` makes the packs, `packs.sha256` pins them.
 
 ## Build it
 
@@ -54,16 +54,17 @@ The first start downloads the built model (105 MB) from [Releases](https://githu
 - `face.rs` fits the GNM head with 68 one-sided muscles to the face points (Gauss-Newton, points weighted by the network's own uncertainty). A person is an identity, a calm face and a residual, stored in `~/.local/share/sigrid/person.bin`.
 - `lids.rs`: the face network evens the two eyes out, so a wink almost disappears. `eyes.onnx` looks at each eye alone; it was trained on blinks, where both eyes agree (`native/tools/eyenet.py`).
 - `mimic.rs`: the shapes of Sigrid's face are solved directly from the face points, all 43 at once and bounded, so opposite shapes cancel out: disgust stays disgust instead of leaking into a smile. `native/tools/mimic.py` wraps the GNM head onto Sigrid and writes how every shape moves every point (`assets/mask/mimic.*`). The resting face is learned in the first 12 seconds.
-- `puppet.rs`: gains, lids, gaze and head. The gap between the lips is measured in millimetres and reproduced exactly, so p, b and m really close the mouth.
+- `tongue.rs`: no public tracker sees a tongue, so `tongue.onnx` (three small nets that vote, 0.8 million weights together, about two milliseconds on one core) looks at the mouth and says how far the tongue is out and to which side. It learned from faces in FFHQ (`native/tools/tongue.py`). Sigrid's tongue is sculpted in `forge/tongue.py` from the one inside her mouth: it goes over the teeth, rests on the lower lip and hangs, and the jaw and the height follow the lips of the moment so that nothing cuts through anything.
+- `puppet.rs`: gains, lids, gaze and head. The gap between the lips is measured in millimetres and reproduced exactly, so p, b and m really close the mouth. A mouth that is outside of the picture or behind a hand stays calm instead of repeating a guess.
 - `steady.rs`: one filter for everything that moves. It knows the measured noise of every channel, stays deaf inside it and follows without delay outside of it.
-- `arms.rs`: the palm keeps its place in the picture relative to the face, the elbow follows the body network, every finger bone follows its own joint. `contact.rs` keeps hands out of the head, the body and each other.
+- `arms.rs`: the palm keeps its place in the picture relative to the face, the elbow follows the body network, every finger bone follows its own joint. When a hand touches the face, the finger that touches is what lands: her own fingertip comes to the same spot on her own skin, the hand turns around it and moves away from the face by the smallest amount that keeps the rest of it out, and the elbow swings aside when the forearm would meet the chest. `contact.rs` then keeps hands out of the head, the body and each other on every frame. `forge/hull.py` leaves out the lining of the mouth, the nostrils and the eye sockets, so the surface it measures against has one skin.
 - Speed: every network keeps its own thread for its whole life and warms up one after another, because a recorded CUDA graph belongs to one thread and cannot be recorded while another network runs. Run the mask only from the `release` profile: without inlining across modules cropping is about six times slower. Hands count as clean only if `examples/audit.rs` reports 0 deep frames at 0.0333, 0.05 and 0.06 s steps.
 - `scene.rs` replays the draw calls recorded from the web version (`native/capture.mjs`) in OpenGL ES through EGL, `stage.rs` feeds them the live pose. After a change of shaders, costume or `FRAME` in `web/mask.js` run `node native/capture.mjs` again.
-- Checks: `cargo test` (physics against the web original, kernel codes), `cargo run --example audit -- SIGHTS:FRAME` (hands against the body on every frame), `cargo run --example act` (raw frames of a take, the person and Sigrid side by side), `cargo run --example rehearse` (speed on recorded frames).
+- Checks: `cargo test` (physics against the web original, a fingertip put on five spots of the face, the tongue against lips and teeth on 160 random faces, kernel codes), `cargo run --example audit -- SIGHTS:FRAME` (hands against the body on every frame), `cargo run --example act` (raw frames of a take, the person and Sigrid side by side), `cargo run --example rehearse` (speed on recorded frames).
 
 ### Setting it up
 
-Linux with a webcam and a Rust toolchain. The scene and the network weights (340 MB) come from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-1). They are for research and non-commercial use only, the licence texts are inside.
+Linux with a webcam and a Rust toolchain. The scene and the network weights (340 MB) come from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-2). They are for research and non-commercial use only, the licence texts are inside.
 
 ```bash
 saga/fetch.sh model mask
@@ -92,6 +93,20 @@ On exit the mask prints a report and saves it as `report.txt`: frame rate, time 
 
 The browser version is still there as `./mask.sh`: MediaPipe in `web/tracker.js`, `web/puppet.js`, `web/mask.js`. A test browser must run without access to real cameras: `--use-fake-ui-for-media-stream` alone opens the webcam.
 
+## VRM
+
+`Sigrid.vrm` (in [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-2), 140 MB) is the same character as a standard VRM 1.0 avatar: humanoid skeleton in a T-pose, 18 VRM expressions plus the ARKit names including `tongueOut`, bone gaze, spring bones for the braid, the locks and the cape, baked PBR textures. Any VRM program opens it. The game and the mask do not use this file and lose nothing to it.
+
+Hair and fur are ribbons there and the cape hangs on bones. The originals travel in the same file as extensions listed in `extensionsUsed` only, so a program that does not know them ignores them. All indices are ordinary glTF indices, lengths are metres, positions are in the bind pose of skin 0.
+
+| Extension | Content |
+| --- | --- |
+| `WAYTUBER_strands` | `groups[]`: every hair as a line. `strands` lines of `pointsPerStrand` points in a row. `POSITION` is a normalized unsigned short VEC4, place = `offset + scale * xyz`. `BINDING` is an unsigned byte VEC4 per point: joint A, joint B, share of B / 255, openness to light / 255. `STRAND` is an unsigned byte VEC4 per line: random seed / 255, width factor / 127, taper / 255, tint / 255. `thickness`, `gloss`, `windSway`, three colours from root to tip, `chains`: joints of every simulated braid. `replaces`: nodes to hide when the strands are drawn. |
+| `WAYTUBER_cloth` | `cloths[]`: a grid of `rows` x `columns` particles for XPBD, `closed` if the last column meets the first. `POSITION`, `JOINTS_0`, `WEIGHTS_0` per particle, `pinnedRows` rows follow the skeleton, `massPerArea` kg/m², `stretchCompliance` and `bendCompliance` for XPBD, `damping` 1/s, `windDrag`, `thickness`. `colliderGroups` point into `VRMC_springBone`, `node` is the mesh to move, `replaces` names the springs to switch off. |
+| `WAYTUBER_jiggle` | `bones[]`: soft thighs and calves as damped springs: `frequency` in Hz, `damping` ratio, `inertia`, `limitDegrees`, `translate`, `length`. |
+
+Build it with `python3 forge/atlas.py assets work/vrm` (needs `xatlas`), `node vrm.mjs work/vrm` (bakes the procedural materials in a browser) and `cd forge && python3 vrm.py ../assets ../work/vrm ../release/Portrait.jpg Sigrid.vrm`.
+
 ## Cloth
 
 - `web/cape.js`: the cape. A directed drape (`drape`) decides where the cape should be: deep folds from the shoulders, tilt and hem wave growing with airspeed, resting on the back when she stoops and on the snow when she crouches. An XPBD cloth cut from a flat pattern follows it with inertia, so the shape is always readable and the motion is still physical.
@@ -112,5 +127,6 @@ Read while building it: [Fabric flyaways, SIGGRAPH Asia 2026](https://graphics.u
 | BEAT2 (Liu et al., EMAGE, CVPR 2024) | Facial performances, 4 excerpts of face, eye and head motion | Apache 2.0 |
 | Quaternius Universal Animation Library 1 and 2 | Combat, crouch, sit, idle | CC0 |
 | ACCAD Motion Capture Lab, The Ohio State University | Walk and run | CC BY 3.0 |
+| FFHQ (Karras et al., NVIDIA) | Training photos for `tongue.onnx`, not included | CC BY-NC-SA 4.0 |
 | Poly Haven | Sky, props, trees, textures | CC0 |
 | ANSUR II | Body proportions | US Army public data |

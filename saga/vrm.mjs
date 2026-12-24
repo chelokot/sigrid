@@ -74,7 +74,7 @@ void main() { vKind = ${kind === null ? "material" : kind.toFixed(1)}; vEdge = e
   const rest = `bump = bent(b.r * .001, vRest); surface_ = vec4(b.g, clamp(a.a, .05, 1.), 0., 1.); }`;
   const uniforms = { ...whole.uniforms, morphs: { value: new Float32Array(asset.shapes.length) } };
   await bake("skin", SIZE, skin, SKIN, uniforms, `${paint}\nvoid main() { if (vMask.x < -.5) discard; vec4 a, b; paintSkin(a, b); tint = toned(a.rgb); ${rest}`);
-  await bake("mouth", 1024, picked(skin, "mouth", ["scalp"]), SKIN, uniforms, `${paint}\nvoid main() { vec4 a, b; if (vMask.x < -.5) { paintMouth(.7, a, b); a.rgb *= mix(.12, 1., smoothstep(.30, .75, b.g)); } else paintSkin(a, b); tint = toned(a.rgb); ${rest}`);
+  await bake("mouth", 1024, picked(skin, "mouth", ["scalp"]), SKIN, uniforms, `${paint}\nvoid main() { vec4 a, b; if (vMask.x < -.5) { paintMouth(.7, .8, a, b); a.rgb *= mix(.12, 1., smoothstep(.30, .75, b.g)); } else paintSkin(a, b); tint = toned(a.rgb); ${rest}`);
 
   const eye = parts(eyeMaterial({ ...sigrid.shared, pupil: { value: 0.30 } }), ["color_fragment"]);
   await bake("eye", 1024, new THREE.PlaneGeometry(2, 2, 256, 256), "out vec3 vBall, vToEye; void main() { vec2 p = position.xy; vBall = vec3(p, sqrt(max(1. - dot(p, p), 0.))); vToEye = vec3(0., 0., 1.); gl_Position = vec4(position.xy, 0., 1.); }", { pupil: { value: 0.30 }, ambientUp: { value: new THREE.Vector3() } },

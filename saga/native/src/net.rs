@@ -1,4 +1,5 @@
 use anyhow::{Result, anyhow};
+use glam::DVec2;
 use ort::{ep::ExecutionProviderDispatch, environment::Environment, memory::{AllocationDevice, Allocator, AllocatorType, MemoryInfo, MemoryType}, session::{IoBinding, OutputSelector, RunOptions, Session, builder::GraphOptimizationLevel}, value::{DynTensor, DynTensorRef, DynTensorValueType}};
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,17 @@ pub struct Crop {
     pub scale: f32,
     pub shift: [f32; 2],
     pub mirrored: bool,
+}
+
+impl Image {
+    pub fn tone(&self, at: DVec2) -> [f32; 3] {
+        let at = at.clamp(DVec2::ZERO, DVec2::new(self.wide as f64 - 1.001, self.high as f64 - 1.001));
+        let (k, part) = ((at.y as usize * self.wide + at.x as usize) * 3, at.fract().as_vec2());
+        std::array::from_fn(|c| {
+            let row = |k: usize| self.pixels[k + c] as f32 * (1.0 - part.x) + self.pixels[k + 3 + c] as f32 * part.x;
+            row(k) * (1.0 - part.y) + row(k + self.wide * 3) * part.y
+        })
+    }
 }
 
 impl Crop {
@@ -104,7 +116,11 @@ impl Engine {
     }
 
     pub fn personal(&self, model: &str, wanted: &'static [&'static str]) -> Result<Option<Net>> {
-        self.weights.join(model).exists().then(|| Ok(Net { session: self.load(model, false, 1)?, wanted, card: None })).transpose()
+        self.weights.join(model).exists().then(|| self.small(model, wanted)).transpose()
+    }
+
+    pub fn small(&self, model: &str, wanted: &'static [&'static str]) -> Result<Net> {
+        Ok(Net { session: self.load(model, false, 1)?, wanted, card: None })
     }
 
     pub fn open(&self, model: &str, wanted: &'static [&'static str]) -> Result<Net> {

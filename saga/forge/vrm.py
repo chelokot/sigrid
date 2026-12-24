@@ -47,7 +47,8 @@ GAPS = {"jaw": 30.0, "sneer": 7.2, "funnel": 10.0, "upperUp": 7.9, "lowerDown": 
 PAIRED = {"eyeBlink": "blink", "eyeSquint": "squint", "cheekSquint": "cheek", "browDown": "browDown", "browOuterUp": "browOuter", "noseSneer": "sneer", "mouthSmile": "smile", "mouthFrown": "frown", "mouthDimple": "dimple",
           "mouthStretch": "stretch", "mouthPress": "press", "mouthUpperUp": "upperUp", "mouthLowerDown": "lowerDown"}
 WHOLE = {"browInnerUp": {"browInner": 1}, "jawOpen": {"jaw": 1}, "mouthClose": {"close": 1}, "mouthFunnel": {"funnel": 1}, "mouthPucker": {"pucker": 1}, "mouthRollLower": {"roll": 1}, "mouthRollUpper": {"rollUp": 1},
-         "mouthShrugLower": {"chin": 1}, "mouthShrugUpper": {"shrug": 1}, "cheekPuff": {"puff": 1}, "mouthLeft": {"shift": 1}}
+         "mouthShrugLower": {"chin": 1}, "mouthShrugUpper": {"shrug": 1}, "cheekPuff": {"puff": 1}, "mouthLeft": {"shift": 1},
+         "tongueOut": {"tongue": 1, "tongueLift": 0.3, "tongueFall": 1, "jaw": 0.42}}
 
 
 def smooth(x, low, high):
@@ -144,7 +145,7 @@ class Export:
     def shapes(self):
         self.targets = []
         for k, name in enumerate(self.manifest["shapes"]):
-            if name[-1] in "LR" or name in ("jaw", "shift", "close"):
+            if name[-1] in "LR" or name in ("jaw", "shift", "close") or name.startswith("tongue"):
                 self.targets.append((name, k, None))
             else:
                 self.targets += [(f"{name}{side}", k, i) for i, side in enumerate("LR")]

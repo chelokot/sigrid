@@ -13,6 +13,7 @@ from saga.forge.figure import OFFSET, STATURE
 from saga.forge import strands as st
 from saga.forge import tailor as tl
 from saga.forge.tailor import Piece, smooth, unit
+from saga.forge import tongue as tg
 
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -806,6 +807,10 @@ def yup(p):
     return np.stack([p[..., 0], p[..., 2], -p[..., 1]], -1)
 
 
+def zup(p):
+    return np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)
+
+
 def store_mesh(name, p, n, t, uv, w, extra):
     index, share__ = tl.top_weights(w)
     store(name + ".position", yup(p), np.float32)
@@ -820,22 +825,29 @@ def store_mesh(name, p, n, t, uv, w, extra):
 
 lift = lambda p: (p / 1000 + face.EYE + OFFSET) * STATURE
 bag, bag_tris, bag_kind = lift(fitted["mouth_points"].astype(float)), fitted["mouth_tris"], fitted["mouth_kind"]
+bag_moves = {name: fitted["mouth_shape_" + name] / 1000 * STATURE if "mouth_shape_" + name in fitted.files else np.zeros_like(bag) for name in shape_names}
+parents, middles, bag_tris = tg.refined(yup(bag) * 1000, yup(tl.weld_normals(bag, bag_tris)), bag_tris)
+halved = lambda values: np.concatenate([values, values[parents].mean(1)])
+bag, bag_kind, bag_moves = np.concatenate([bag, zup(middles) / 1000]), np.append(bag_kind, bag_kind[parents[:, 0]]), {name: halved(delta) for name, delta in bag_moves.items()}
+lick, lick_turn, along_tongue = tg.tongue(yup(bag) * 1000, bag_tris, {name: yup(delta) * 1000 for name, delta in bag_moves.items()})
 bag_normal, bag_bone = tl.weld_normals(bag, bag_tris), np.zeros((len(bag), len(bones)))
 bag_bone[:, bone_index["head"]] = 1
 ROW = 2048
 depth_ = -(-(len(skin_vertices) + len(bag)) // ROW)
-morph = np.zeros((2 * len(shape_names), depth_ * ROW, 4), np.float16)
+morph = np.zeros((2 * (len(shape_names) + len(tg.SHAPES)), depth_ * ROW, 4), np.float16)
 skull = tris[(points[tris][:, :, 2] > 1.35).all(1)]
 still = tl.normals(points, skull)
 for k, name in enumerate(shape_names):
     delta = raw["shape_" + name].astype(float)
-    own = f"mouth_shape_{name}"
-    bag_delta = fitted[own] / 1000 * STATURE if own in fitted.files else np.zeros_like(bag)
+    bag_delta = bag_moves[name]
     turn_ = np.where((np.abs(delta) > 1e-7).any(1)[:, None], tl.normals(points + delta, skull) - still, 0)
     morph[2 * k, :len(skin_vertices) + len(bag), :3] = yup(np.concatenate([delta[skin_vertices], bag_delta]))
     morph[2 * k + 1, :len(skin_vertices) + len(bag), :3] = yup(np.concatenate([turn_[skin_vertices], tl.weld_normals(bag + bag_delta, bag_tris) - bag_normal]))
+for k, name in enumerate(tg.SHAPES, len(shape_names)):
+    morph[2 * k, len(skin_vertices):len(skin_vertices) + len(bag), :3] = lick[name] / 1000
+    morph[2 * k + 1, len(skin_vertices):len(skin_vertices) + len(bag), :3] = lick_turn[name]
 store("skin.morph", morph.view(np.uint16), np.uint16)
-mask = np.concatenate([np.column_stack([scalp, raw["lips"], raw["arm"], raw["shade"]])[skin_vertices], np.column_stack([-bag_kind, np.zeros((len(bag), 2)), np.ones(len(bag))])])
+mask = np.concatenate([np.column_stack([scalp, raw["lips"], raw["arm"], raw["shade"]])[skin_vertices], np.column_stack([-bag_kind, along_tongue, np.zeros(len(bag)), np.ones(len(bag))])])
 stack = lambda skin_part, bag_part: np.concatenate([skin_part, bag_part])
 store_mesh("skin", stack(points[skin_vertices], bag), stack(normal[skin_vertices], bag_normal), stack(skin_tris, bag_tris + len(skin_vertices)), stack(skin_uv, np.zeros((len(bag), 2))), stack(weights[skin_vertices], bag_bone), {"scalp": (mask, np.float32)})
 gp, gt, guv, gw, ge, gm = tl.merge(garments)
@@ -849,7 +861,7 @@ for name, position, bind, light_, extra in (
     store(name + ".position", yup(position), np.float32)
     store(name + ".bind", np.concatenate([bind, np.clip(light_, 0, 1)[..., None]], -1), np.float32)
     store(name + ".strand", extra, np.float32)
-store("face.morph", yup(face_morph), np.float32)
+store("face.morph", np.pad(yup(face_morph), ((0, 0), (0, len(tg.SHAPES)), (0, 0))), np.float32)
 store("face.upper", is_upper, np.float32)
 
 
@@ -878,7 +890,7 @@ for name in clips:
     store(f"clip.{name}.q", data[name + "_q"], np.float32)
     store(f"clip.{name}.p", data[name + "_p"], np.float32)
 eye_middle = yup(E)
-manifest_file = {"arrays": manifest, "bones": bones, "moving": moving, "colliders": rig["colliders"], "clips": clips, "leap": leap, "materials": MATERIALS, "shapes": shape_names,
+manifest_file = {"arrays": manifest, "bones": bones, "moving": moving, "colliders": rig["colliders"], "clips": clips, "leap": leap, "materials": MATERIALS, "shapes": shape_names + tg.SHAPES,
                  "mouth": (np.array([fitted["marks"][[62, 66], 2].mean(), abs(fitted["marks"][[48, 54], 0]).mean() * 0.835, fitted["marks"][[48, 54], 2].mean()]) * STATURE).tolist(),
                  "eyes": [[*yup(e[:3]).tolist(), float(e[3])] for e in eyes], "chains": {k: len(v[1]) for k, v in chains.items()},
                  "axe": {"grip": yup(grip).tolist(), "axis": yup(grip_axis).tolist(), "blade": yup(blade_base + finger * 0.12).tolist()}}

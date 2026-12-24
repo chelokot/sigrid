@@ -21,12 +21,11 @@ export const EMOTIONS = {
 };
 
 const PACE = { brow: 9, squi: 8, wide: 9, chee: 6, snee: 9, jaw: 7, smil: 4.6, nod: 2.6, lean: 2.2 };
-const POSE = ["nod", "sway", "lean", "gazeX", "gazeY"];
 
 export class Actor {
-  constructor(shapes, { rate, takes }) {
+  constructor({ rate, takes }) {
     this.rate = rate; this.takes = takes;
-    this.keys = [...shapes, "wide", ...POSE];
+    this.keys = Object.keys(takes.idle);
     this.middle = Object.fromEntries(this.keys.map((key) => [key, takes.idle[key].reduce((sum, x) => sum + x, 0) / takes.idle[key].length]));
     this.value = Object.fromEntries(this.keys.map((key) => [key, 0]));
     this.speed = { ...this.value }; this.face = { ...this.value };

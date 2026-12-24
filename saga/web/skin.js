@@ -161,15 +161,18 @@ uniform highp sampler2DArray morphMap; uniform float morphs[${count}]; uniform v
 };
 
 const mouthPaint = /* glsl */ `
-void paintMouth(float open, out vec4 outAlbedo, out vec4 outRelief) {
+void paintMouth(float open, float lick, out vec4 outAlbedo, out vec4 outRelief) {
   vec3 q = (vRest - (eyeL + eyeR) * .5) * 1000.;
   float cheek_ = smoothstep(13., 20., abs(q.x)); float inside = mix(mix(.30, 1., open) * mix(.10, 1., smoothstep(2., 30., q.z)), 1., vMask.x > -1.5 ? cheek_ : 0.);
   vec3 tooth = mix(vec3(.60, .56, .50), vec3(.70, .60, .47), smoothstep(-66., -57., q.y)) * (1. + .10 * (fbm(vRest * 260.) - .5)) * (.90 + .20 * fbm(vec3(floor(q.x / 7.6 + 100.), 3., 1.) * 1.7));
   if (vMask.x < -1.5) inside = mix(.62, 1., open) * mix(.30, 1., smoothstep(2., 26., q.z));
   vec3 gum = mix(vec3(.50, .235, .215), vec3(.45, .195, .18), fbm(vRest * 300.));
   outAlbedo = vMask.x < -2.5 ? vec4(tooth, .22) : vMask.x < -1.5 ? vec4(gum, .32) : vec4(mix(vec3(.20, .055, .050), vec3(.46, .190, .160), cheek_), .5);
+  float buds = fbm(vRest * 1400.), top = smoothstep(.02, .10, vMask.y), groove = exp(-q.x * q.x / 3.) * smoothstep(.3, .5, vMask.y) * smoothstep(.98, .8, vMask.y);
+  inside = mix(inside, 1., lick * smoothstep(.35, .75, vMask.y));
+  outAlbedo = mix(outAlbedo, vec4(mix(vec3(.60, .250, .235), vec3(.66, .335, .315), buds) * (1. - .22 * groove), .30 + .16 * buds), top);
   outAlbedo.rgb *= mix(vec3(inside), vec3(1.), .25);
-  outRelief = vec4(0., inside, 0., 1.);
+  outRelief = vec4(top * (.10 * buds - .35 * groove), inside, 0., 1.);
 }
 float wrinkles(vec4 folds) {
   vec3 q = (vRest - (eyeL + eyeR) * .5) * 1000.; float ax = abs(q.x);
@@ -199,7 +202,7 @@ export function skinMaterial(maps, uniforms, asset, eyes) {
       .replace("#include <map_fragment>", `
         skinAlbedo = texture2D(map, vMapUv); skinRelief = texture2D(relief, vMapUv);
         float near = max(smoothstep(.00046, .00034, length(fwidth(vRest))), smoothstep(6., 3., abs(vRest.x) / fwidth(vRest.x)));
-        if (vMask.x < -.5) paintMouth(clamp(${at("jaw")} * 3. + ${at("upperUp")} + ${at("lowerDown")}, 0., 1.), skinAlbedo, skinRelief);
+        if (vMask.x < -.5) paintMouth(clamp(${at("jaw")} * 3. + ${at("upperUp")} + ${at("lowerDown")}, 0., 1.), clamp(${at("tongue")} * 2., 0., 1.), skinAlbedo, skinRelief);
         else if (near > 0.) { vec4 sharpAlbedo, sharpRelief; paintSkin(sharpAlbedo, sharpRelief); skinAlbedo = mix(skinAlbedo, sharpAlbedo, near); skinRelief = mix(skinRelief, sharpRelief, near); }
         diffuseColor.rgb *= skinAlbedo.rgb;`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp(skinAlbedo.a, .05, 1.);")

@@ -116,11 +116,19 @@ impl Fingers {
         self.thumb.iter().chain(self.long.as_flattened()).copied()
     }
 
-    fn parts(&self, skeleton: &Skeleton, finger: usize) -> [([Vec3; 2], f32); 3] {
+    pub fn roots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.long.iter().map(|bones| bones[0])
+    }
+
+    pub fn parts(&self, skeleton: &Skeleton, finger: usize) -> [([Vec3; 2], f32); 3] {
         let bones = if finger == 0 { self.thumb } else { self.long[finger - 1] };
         let at = bones.map(|b| skeleton.point(b));
         let tip = at[2] + skeleton.bones[bones[2]].world.y_axis.truncate().normalize() * (self.tips[finger] - self.radii[finger][2]).max(0.002);
         [([at[0], at[1]], self.radii[finger][0]), ([at[1], at[2]], self.radii[finger][1]), ([at[2], tip], self.radii[finger][2])]
+    }
+
+    pub fn tip(&self, skeleton: &Skeleton, finger: usize) -> Vec3 {
+        self.parts(skeleton, finger)[2].0[1]
     }
 
     fn between(&self, skeleton: &Skeleton, a: usize, b: usize) -> f32 {

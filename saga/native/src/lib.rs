@@ -23,5 +23,6 @@ pub mod skeleton;
 pub mod stage;
 pub mod steady;
 pub mod take;
+pub mod tongue;
 pub mod verdict;
 pub mod watch;

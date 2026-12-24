@@ -65,7 +65,7 @@ export class Sigrid {
     this.veil = new Veil(this.hull, this.cloths.slice(0, 2), 4);
     this.animator = new Animator(asset, body);
     this.position = new THREE.Vector3(); this.heading = 0; this.gazeAt = null; this.headShare = 0.55; this.gaze = Object.fromEntries(["yaw", "pitch", "heed"].map((key) => [key, { at: 0, speed: 0 }]));
-    this.actor = new Actor(asset.shapes, asset.faces); this.actor.settle();
+    this.actor = new Actor(asset.faces); this.actor.settle();
     this.breath = 0; this.effort = 0; this.hold = 0; this.lift = 0; this.time = 0;
     this.feet = ["l", "r"].map((s) => {
       const leg = ["thigh", "calf", "foot"].map((name) => body.bone(`${name}_${s}`));
@@ -188,7 +188,7 @@ export class Sigrid {
     this.eyes.forEach((e, i) => e.eye.scale.setScalar(1 - 0.09 * step(shut[i], 0.55, 0.95)));
     const drawn = (lid) => Math.max(lid, (0.085 - 0.16 * act.wide) * (1 - lid) + Math.max(0, -this.eyes[0].y) * 0.95);
     const inhale = Math.sin(this.breath), t = this.time;
-    this.shapes.forEach((name, i) => { this.morphs[i] = name === "blink" ? Math.max(...shut.map(drawn)) : name === "squint" ? clamp(0.8 * act.squint + 0.7 * act.cheek + 0.22 * (act.smileL + act.smileR), 0, 0.85) * (1 - lid) : name === "shift" ? act.shift : Math.max(0, act[name]); });
+    this.shapes.forEach((name, i) => { this.morphs[i] = name === "blink" ? Math.max(...shut.map(drawn)) : name === "squint" ? clamp(0.8 * act.squint + 0.7 * act.cheek + 0.22 * (act.smileL + act.smileR), 0, 0.85) * (1 - lid) : name === "shift" ? act.shift : Math.max(0, act[name] ?? 0); });
     const jaw = this.shapes.indexOf("jaw");
     this.morphs[jaw] += this.effort * 0.10 * (0.5 - 0.5 * inhale);
     this.morphs[this.shapes.indexOf("close")] += 0.10 * (1 - step(this.morphs[jaw] + 0.5 * act.lowerDown + act.upperUp + act.funnel, 0.01, 0.16));

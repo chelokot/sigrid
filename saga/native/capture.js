@@ -65,7 +65,7 @@
     const now = gl.getParameter(gl.CURRENT_PROGRAM), on = (x) => gl.isEnabled(x), get = (x) => gl.getParameter(x), uniforms = {}, samplers = {}, unit = get(gl.ACTIVE_TEXTURE);
     for (let i = 0, n = gl.getProgramParameter(now, gl.ACTIVE_UNIFORMS); i < n; i++) {
       const { name, size: many, type } = gl.getActiveUniform(now, i), stem = name.replace(/\[0\]$/, "");
-      const values = Array.from({ length: many }, (_, k) => plain(gl.getUniform(now, gl.getUniformLocation(now, many > 1 || name.endsWith("[0]") ? `${stem}[${k}]` : name))));
+      const spots = Array.from({ length: many }, (_, k) => gl.getUniformLocation(now, many > 1 || name.endsWith("[0]") ? `${stem}[${k}]` : name)).filter(Boolean), values = spots.map((spot) => plain(gl.getUniform(now, spot)));
       if (SAMPLERS[type]) samplers[stem] = values.map(([u]) => { gl.activeTexture(gl.TEXTURE0 + u); return texture(gl, held(gl, SAMPLERS[type])); });
       else uniforms[stem] = { type, many, value: values.flat() };
     }

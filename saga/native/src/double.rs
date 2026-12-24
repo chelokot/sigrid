@@ -1,4 +1,4 @@
-use crate::{arms::Gestures, asset::Asset, contact::smoothstep, face::{Anatomy, CENTRE, FOCAL, Marks, Person, Reader}, lids::Lids, mimic::Mimic, net::{Engine, Image}, puppet::{Mime, Puppet}, sigrid::Sigrid, stage::Framing, watch::Sight};
+use crate::{arms::Gestures, asset::Asset, contact::smoothstep, face::{Anatomy, CENTRE, FOCAL, Marks, Person, Reader}, lids::Lids, mimic::Mimic, net::{Engine, Image}, puppet::{Mime, Puppet}, sigrid::Sigrid, stage::Framing, tongue, watch::Sight};
 use anyhow::Result;
 use glam::{Quat, Vec3};
 use std::{sync::Arc, thread::JoinHandle};
@@ -20,6 +20,7 @@ enum Lesson {
 pub struct Double {
     anatomy: Arc<Anatomy>,
     lids: Lids,
+    tongue: tongue::Watcher,
     lesson: Option<Lesson>,
     near: f32,
     pub person: Person,
@@ -39,7 +40,7 @@ impl Double {
         for _ in 0..90 {
             sigrid.update(STEP, &Default::default());
         }
-        Ok(Self { anatomy: Arc::new(anatomy), lids: Lids::new(engine)?, lesson: None, near: 1.0, person, reader: Reader::default(), puppet, gestures: Gestures::default(), sigrid })
+        Ok(Self { anatomy: Arc::new(anatomy), lids: Lids::new(engine)?, tongue: tongue::Watcher::new(engine)?, lesson: None, near: 1.0, person, reader: Reader::default(), puppet, gestures: Gestures::default(), sigrid })
     }
 
     pub fn study(&mut self) {
@@ -100,7 +101,10 @@ impl Double {
             self.puppet.trunk(body, sight.marks.as_ref().map(|_| self.reader.sway()), dt * 2.0);
         }
         let lids = self.lids.open(image, &self.reader, &self.person)?;
-        self.puppet.follow(&self.person, sight.marks.as_ref().map(|marks| (&self.reader, marks)), lids, dt);
+        self.puppet.follow(&self.person, sight.marks.as_ref().map(|marks| (&self.reader, marks)), &sight.hands, lids, dt);
+        if let Some(marks) = &sight.marks {
+            self.puppet.tongue.follow(self.tongue.see(image, marks)?, dt);
+        }
         let eyes = self.reader.eyes(&self.person).map(|p| p.as_vec3());
         self.gestures.follow(&sight.hands, eyes, sight.body.as_ref(), (FOCAL as f32, CENTRE.as_vec2()), dt);
         Ok(())

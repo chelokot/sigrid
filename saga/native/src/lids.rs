@@ -35,13 +35,6 @@ impl Lids {
 }
 
 fn grey(image: &Image, at: DVec2) -> f32 {
-    let at = at.clamp(DVec2::ZERO, DVec2::new(image.wide as f64 - 1.001, image.high as f64 - 1.001));
-    let (x, y, part) = (at.x as usize, at.y as usize, at.fract().as_vec2());
-    let tone = |x: usize, y: usize| {
-        let k = (y * image.wide + x) * 3;
-        let [r, g, b] = [image.pixels[k], image.pixels[k + 1], image.pixels[k + 2]].map(f32::from);
-        0.299 * r + 0.587 * g + 0.114 * b
-    };
-    let (above, below) = (tone(x, y) * (1.0 - part.x) + tone(x + 1, y) * part.x, tone(x, y + 1) * (1.0 - part.x) + tone(x + 1, y + 1) * part.x);
-    above * (1.0 - part.y) + below * part.y
+    let [r, g, b] = image.tone(at);
+    0.299 * r + 0.587 * g + 0.114 * b
 }

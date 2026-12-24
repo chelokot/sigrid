@@ -1,5 +1,5 @@
-use crate::{body::Body, contact::smoothstep, face::{Marks, Person, Reader}, mimic::{Mimic, Sides}, sigrid::Pose, stage::{HIGH as TALL, WIDE as BROAD}, steady::{Noise, Steady, Steady3, Spring}};
-use glam::{Vec2, Vec3};
+use crate::{body::Body, contact::smoothstep, face::{Marks, Person, Reader}, hands::Hand, mimic::{Mimic, Sides}, sigrid::Pose, stage::{HIGH as TALL, WIDE as BROAD}, steady::{Noise, Steady, Steady3, Spring}, tongue::Tongue};
+use glam::{DVec2, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 const GLANCE: f32 = 1.5;
@@ -10,17 +10,20 @@ const PARTED: f32 = 0.5;
 const SEALED: f32 = -3.4;
 const CLOSING: f32 = 39.0;
 const OPEN: [f32; 2] = [0.13, 0.90];
-const SLIT: f32 = 0.75;
+const SLIT: f32 = 0.55;
 const BLINK: [f32; 2] = [0.28, 0.48];
 const DROWSY: [f32; 2] = [0.40, 0.60];
 const WAKING: f32 = 4.0;
-const GAINS: [(&str, f32); 5] = [("frown", 1.45), ("browDownL", 1.5), ("browDownR", 1.5), ("browInner", 1.25), ("sneer", 1.2)];
+const GAINS: [(&str, f32, f32); 5] = [("frown", 1.45, MOST), ("browDownL", 3.4, 2.8), ("browDownR", 3.4, 2.8), ("browInner", 2.0, 1.8), ("sneer", 1.2, MOST)];
+const MOUTH: [&str; 18] = ["jaw", "close", "press", "pucker", "funnel", "stretch", "frown", "dimple", "upperUp", "lowerDown", "roll", "rollUp", "shrug", "chin", "shift", "puff", "smileL", "smileR"];
+const BORDER: f64 = 14.0;
 const PINCH: [f32; 3] = [0.26, 0.13, 0.12];
 const WIDE: [f32; 2] = [1.18, 1.75];
 const WINK: [f32; 2] = [0.28, 0.60];
 const APART: [f32; 2] = [0.22, 0.42];
 const HAZE: [f32; 2] = [0.014, 0.022];
 const SIDEWAYS: [f32; 2] = [24.0, 38.0];
+const FREE: [&str; 4] = ["shift", "blink", "tongueLift", "tongueSide"];
 const FAINT: f32 = 0.008;
 const TURN: [f32; 3] = [48.0, 27.0, 24.0];
 const SLACK: f32 = 0.10;
@@ -69,11 +72,15 @@ impl Rest {
 }
 
 pub struct Puppet {
+    pub tongue: Tongue,
     mimic: Mimic,
     gaps: Vec<(usize, f32)>,
     gains: Vec<(usize, f32)>,
+    most: Vec<f32>,
+    mouth: Vec<usize>,
     awake: Sides,
     split: Vec<Option<usize>>,
+    free: Vec<bool>,
     at: Names,
     goal: Vec<Sides>,
     face: Vec<Sides>,
@@ -123,11 +130,15 @@ impl Puppet {
         let split = shapes.iter().map(|s| match s.as_bytes().last() { Some(b'L') => Some(0), Some(b'R') => Some(1), _ => None }).collect();
         let count = shapes.len();
         Self {
+            tongue: Tongue::new(id),
             mimic,
-            gains: GAINS.iter().map(|&(name, gain)| (id(name), gain)).collect(),
+            gains: GAINS.iter().map(|&(name, gain, _)| (id(name), gain)).collect(),
+            most: shapes.iter().map(|s| GAINS.iter().find(|(name, ..)| name == s).map_or(MOST, |(_, _, most)| *most)).collect(),
+            mouth: MOUTH.iter().map(|name| id(name)).collect(),
             awake: [0.0; 2],
             gaps: GAPS.iter().map(|&(name, gain)| (id(name), gain)).collect(),
             split,
+            free: shapes.iter().map(|s| FREE.contains(&s.as_str())).collect(),
             at: Names { blink: id("blink"), squint: id("squint"), cheek: id("cheek"), smile: [id("smileL"), id("smileR")], jaw: id("jaw"), close: id("close"), sneer: id("sneer"), shift: id("shift"), lower: id("lowerDown"), upper: id("upperUp"), funnel: id("funnel") },
             goal: vec![[0.0; 2]; count],
             face: vec![[0.0; 2]; count],
@@ -173,7 +184,7 @@ impl Puppet {
         self.yaw - near + near.signum() * (near.abs() - SLACK).max(0.0)
     }
 
-    pub fn follow(&mut self, person: &Person, seen: Option<(&Reader, &Marks)>, lids: Option<Sides>, dt: f32) {
+    pub fn follow(&mut self, person: &Person, seen: Option<(&Reader, &Marks)>, hands: &[Option<Hand>; 2], lids: Option<Sides>, dt: f32) {
         let Some((reader, marks)) = seen else {
             self.absent += dt;
             return;
@@ -197,11 +208,16 @@ impl Puppet {
         for &(shape, gain) in &self.gains {
             goal[shape].iter_mut().for_each(|v| *v *= gain);
         }
+        let shown = reader.shown(marks, hands, DVec2::new(BROAD as f64, TALL as f64), BORDER) as f32;
+        for &shape in &self.mouth {
+            goal[shape].iter_mut().for_each(|v| *v *= shown);
+        }
+        let lips = open.lips * shown;
         let middle = |list: &[Sides], shape: usize| list[shape][0].midpoint(list[shape][1]);
         goal[self.at.jaw] = [middle(&goal, self.at.jaw); 2];
         goal[self.at.shift] = [middle(&goal, self.at.shift); 2];
         let parted = PARTED + self.gaps.iter().map(|&(shape, gain)| middle(&goal, shape) * gain).sum::<f32>();
-        let wanted = SEALED + smoothstep(open.lips, 0.3, 1.6) * (open.lips.max(0.0) * 0.95 - SEALED);
+        let wanted = SEALED + smoothstep(lips, 0.3, 1.6) * (lips.max(0.0) * 0.95 - SEALED);
         let excess = parted - wanted;
         if excess > 0.0 {
             goal[self.at.close] = [(excess / CLOSING).min(0.9); 2];
@@ -211,9 +227,9 @@ impl Puppet {
             goal[self.at.lower].iter_mut().for_each(|v| *v += (lack * 0.12 / 6.0).min(0.4));
             goal[self.at.upper].iter_mut().for_each(|v| *v += (lack * 0.08 / 7.9).min(0.3));
         }
-        for (goal, steady) in goal.iter_mut().zip(&mut self.steady) {
+        for ((goal, steady), &most) in goal.iter_mut().zip(&mut self.steady).zip(&self.most) {
             for side in 0..2 {
-                goal[side] = steady[side].next(goal[side].clamp(-MOST, MOST), slow(FACE), dt);
+                goal[side] = steady[side].next(goal[side].clamp(-most, most), slow(FACE), dt);
             }
         }
         self.goal = goal;
@@ -249,7 +265,7 @@ impl Puppet {
         let inhale = self.breath.sin();
         if self.absent > PATIENCE {
             let ease = (-dt * 4.0).exp();
-            self.goal.as_flattened_mut().iter_mut().chain(&mut self.lids).chain(&mut self.wide).chain(&mut self.gaze).chain(&mut self.head).for_each(|v| *v *= ease);
+            self.goal.as_flattened_mut().iter_mut().chain(&mut self.tongue.at).chain(&mut self.lids).chain(&mut self.wide).chain(&mut self.gaze).chain(&mut self.head).for_each(|v| *v *= ease);
             let beat = (self.time % 3.7) / 0.18;
             if beat < 1.0 {
                 self.lids = [(beat * PI).sin(); 2];
@@ -270,12 +286,13 @@ impl Puppet {
             sides[at.sneer][s] += 0.03 * inhale.max(0.0);
         }
         sides[at.blink] = drawn;
+        self.tongue.pose(&mut sides);
         for (shape, pair) in sides.iter_mut().enumerate() {
             if let Some(side) = self.split[shape] {
                 *pair = [pair[side]; 2];
             }
             for value in pair.iter_mut() {
-                let kept = if shape == at.shift || shape == at.blink { *value } else { value.max(0.0) };
+                let kept = if self.free[shape] { *value } else { value.max(0.0) };
                 *value = kept.signum() * (kept.abs() - FAINT).max(0.0);
             }
         }

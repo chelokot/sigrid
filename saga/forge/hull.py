@@ -78,9 +78,30 @@ def worn_over(points, piece, grid, normal):
     return above | np.array(small)[piece]
 
 
+def seen(position, normal, views=96, cell=0.004):
+    """Which points can be looked at from outside: the lining of the mouth, the nostrils and the eye sockets cannot."""
+    k = np.arange(views) + 0.5
+    tilt, turn = np.arccos(1 - 2 * k / views), k * np.pi * (1 + 5 ** 0.5)
+    times = np.zeros(len(position), int)
+    for way in np.column_stack([np.cos(turn) * np.sin(tilt), np.sin(turn) * np.sin(tilt), np.cos(tilt)]):
+        across = np.linalg.svd(way[None])[2][1:]
+        spot, depth = np.round(position @ across.T / cell).astype(int), position @ way
+        spot -= spot.min(0) - 1
+        front = np.full(spot.max(0) + 2, -np.inf)
+        for shift in np.ndindex(3, 3):
+            np.maximum.at(front, tuple((spot + shift - 1).T), depth)
+        times += (normal @ way > 0.2) & (depth > front[tuple(spot.T)] - 1.5 * cell)
+    return times > 2
+
+
 def surface(asset):
     body = asset["skin.scalp"][:, 0] > -0.5
     skin = {k: asset[f"skin.{k}"][body] for k in ("position", "normal", "skinIndex", "skinWeight")} | {"piece": np.zeros(body.sum(), int)}
+    head = [b["name"] for b in asset.manifest["bones"]].index("head")
+    inner = skin["skinIndex"][np.arange(body.sum()), skin["skinWeight"].argmax(1)] == head
+    inner[inner] = ~seen(skin["position"][inner].astype(float), skin["normal"][inner].astype(float))
+    print("lining of the head", int(inner.sum()))
+    skin = {k: a[~inner] for k, a in skin.items()}
     gear = {k: asset[f"gear.{k}"] for k in ("position", "normal", "skinIndex", "skinWeight")}
     gear["piece"] = pieces(gear["position"], asset["gear.index"].reshape(-1, 3))
     away, near = cKDTree(skin["position"]).query(gear["position"])

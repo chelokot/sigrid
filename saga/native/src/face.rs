@@ -1,4 +1,4 @@
-use crate::net::{Crop, Engine, Image, Net};
+use crate::{hands::Hand, net::{Crop, Engine, Image, Net}};
 use anyhow::Result;
 use glam::{DMat3, DVec2, DVec3};
 use ort::value::TensorRef;
@@ -403,6 +403,13 @@ impl Reader {
         let gap = |pairs: &[[usize; 2]]| pairs.iter().map(|&[above, below]| (marks.at[above] - marks.at[below]).dot(up)).sum::<f64>() * depth / up.length_squared() / pairs.len() as f64;
         let calm = |pairs: &[[usize; 2]]| pairs.iter().map(|&[above, below]| person.base[above].y - person.base[below].y).sum::<f64>() / pairs.len() as f64;
         Openings { lids: LIDS.map(|pairs| (gap(&pairs) / calm(&pairs)) as f32), lips: ((gap(&LIPS) - calm(&LIPS)) * 1000.0) as f32 }
+    }
+
+    pub fn shown(&self, marks: &Marks, hands: &[Option<Hand>; 2], size: DVec2, border: f64) -> f64 {
+        let lips = || LIPS.iter().flatten().map(|&mark| marks.at[mark]);
+        let middle = lips().sum::<DVec2>() / lips().count() as f64;
+        let covered = hands.iter().flatten().map(|hand| f64::from(hand.covers(middle.as_vec2(), border as f32))).fold(0.0, f64::max);
+        lips().map(|at| at.min(size - at).min_element() / border).fold(1.0 - covered, f64::min).max(0.0)
     }
 
     pub fn eyes(&self, person: &Person) -> Option<DVec3> {
