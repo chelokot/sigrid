@@ -10,7 +10,7 @@ bring() {
   tar xzf "packs/$name" -C "$3" "${@:4}"
 }
 for pack in "${@:-model}"; do
-  bring "sigrid-$pack" https://github.com/chelokot/sigrid/releases/download/assets-2 .
+  bring "sigrid-$pack" https://github.com/chelokot/sigrid/releases/download/assets-3 .
 done
 if [ ! -d ../node_modules/three ]; then
   mkdir -p ../node_modules/three

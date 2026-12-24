@@ -10,7 +10,7 @@ const WIDE: usize = 640;
 const HIGH: usize = 384;
 const BAR: f32 = 12.0;
 const SURE: f32 = 0.35;
-const VISIBLE: usize = 7;
+const VISIBLE: [usize; 2] = [7, 4];
 const APART: f32 = 0.5;
 const STRAY: f32 = 130.0;
 const ASTRAY: f32 = 1.0;
@@ -180,7 +180,8 @@ impl Watcher {
             let edge = Vec2::new(image.wide as f32, image.high as f32);
             let inside = hand.flat.iter().filter(|p| p.cmpgt(Vec2::ZERO).all() && p.cmplt(edge).all()).count();
             let real = aim.is_none_or(|aim| hand.flat[0].distance(aim.wrists[side]) < aim.face * ASTRAY && Area::of(hand.flat.iter().copied(), 1.0).extent > aim.face * TINY);
-            hands[side] = (sure > if self.seen[side] { KEPT } else { TAKEN } && inside >= VISIBLE && real).then_some(hand);
+            let known = self.seen[side];
+            hands[side] = (sure > if known { KEPT } else { TAKEN } && inside >= VISIBLE[usize::from(known)] && real).then_some(hand);
         }
         if let [Some(left), Some(right)] = &hands {
             let areas = [left, right].map(|h| Area::of(h.flat.iter().copied(), 1.0));
@@ -200,7 +201,8 @@ impl Watcher {
                 self.areas[side] = Some(Area { centre: area.centre + self.pace[side], extent: area.extent });
             } else {
                 self.missed[side] += 1;
-                (self.pace[side], self.seen[side]) = (Vec2::ZERO, false);
+                self.pace[side] = Vec2::ZERO;
+                self.seen[side] &= self.missed[side] <= PATIENCE;
                 self.areas[side] = self.areas[side].filter(|_| self.missed[side] <= PATIENCE).map(|area| Area { extent: area.extent * GROWTH, ..area });
             }
         }

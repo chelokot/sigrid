@@ -9,18 +9,23 @@ const GAPS: [(&str, f32); 11] = [("jaw", 30.0), ("sneer", 7.2), ("funnel", 10.0)
 const PARTED: f32 = 0.5;
 const SEALED: f32 = -3.4;
 const CLOSING: f32 = 39.0;
-const OPEN: [f32; 2] = [0.13, 0.90];
-const SLIT: f32 = 0.55;
+const OPEN: [f32; 2] = [0.13, 1.15];
+const SLIT: f32 = 0.75;
 const BLINK: [f32; 2] = [0.28, 0.48];
 const DROWSY: [f32; 2] = [0.40, 0.60];
 const WAKING: f32 = 4.0;
-const GAINS: [(&str, f32, f32); 7] = [("frown", 1.45, MOST), ("browDownL", 5.0, 2.8), ("browDownR", 5.0, 2.8), ("browInner", 2.0, 1.8), ("sneer", 1.2, MOST), ("shift", 1.0, 1.0), ("pucker", 1.0, 1.15)];
+const GAINS: [(&str, f32, f32); 7] = [("frown", 1.45, MOST), ("browDownL", 5.0, 2.8), ("browDownR", 5.0, 2.8), ("browInner", 1.4, 1.5), ("sneer", 1.2, MOST), ("shift", 1.0, 1.0), ("pucker", 1.0, 1.15)];
 const SIDELONG: [(&str, f32); 4] = [("pucker", 0.45), ("funnel", 0.45), ("roll", 0.85), ("rollUp", 0.85)];
 const ASKEW: [f32; 2] = [0.15, 0.80];
 const MOUTH: [&str; 18] = ["jaw", "close", "press", "pucker", "funnel", "stretch", "frown", "dimple", "upperUp", "lowerDown", "roll", "rollUp", "shrug", "chin", "shift", "puff", "smileL", "smileR"];
 const BORDER: f64 = 14.0;
 const PINCH: [f32; 3] = [0.26, 0.13, 0.12];
 const WIDE: [f32; 2] = [1.18, 1.75];
+const GLARING: f32 = 0.85;
+const PROUD: [f32; 2] = [10.0, 18.0];
+const DOWNCAST: [f32; 2] = [0.08, 0.22];
+const SHUT: [f32; 2] = [0.15, 0.30];
+const LOWERED: f32 = 0.4;
 const WINK: [f32; 2] = [0.28, 0.60];
 const APART: [f32; 2] = [0.22, 0.42];
 const HAZE: [f32; 2] = [0.014, 0.022];
@@ -201,17 +206,18 @@ impl Puppet {
         self.absent = 0.0;
         let open = reader.openings(person, marks);
         let lids = lids.unwrap_or(open.lids.map(|lid| lid.max(0.0)));
-        self.opened = [lids[0], lids[1], open.lips, marks.haze()];
         let turn = reader.facing();
         let ahead = turn.z_axis;
         let place = reader.eyes(person).unwrap();
         let sway = reader.sway();
         let now = [sway.to_degrees(), (-ahead.y).asin().to_degrees() as f32, turn.x_axis.y.atan2(turn.y_axis.y).to_degrees() as f32, place.x as f32, place.z as f32, reader.gaze[0][0].midpoint(reader.gaze[1][0]) as f32, reader.gaze[0][1].midpoint(reader.gaze[1][1]) as f32, place.y as f32];
         let calm = self.rest.learn(now, dt);
+        let moved: [f32; 8] = std::array::from_fn(|i| now[i] - calm[i]);
+        let proud = smoothstep(-moved[1], PROUD[0], PROUD[1]);
+        let lids: Sides = std::array::from_fn(|side| lids[side].max(open.lids[side] * proud));
+        self.opened = [lids[0], lids[1], open.lips, marks.haze()];
         let dim = 1.0 - 0.8 * smoothstep(marks.haze(), FOG[0], FOG[1]);
         let slow = |noise: Noise| noise.thick(dim);
-        let moved: [f32; 8] = std::array::from_fn(|i| now[i] - calm[i]);
-
         let mut goal = self.mimic.read(reader, person, marks, hands, Vec2::new(BROAD as f32, TALL as f32), dim, dt);
         let least = self.scowl.map(|shape| goal[shape][0]).into_iter().fold(f32::MAX, f32::min);
         for shape in self.scowl {
@@ -268,10 +274,11 @@ impl Puppet {
             let wink = |mine: f32, theirs: f32| smoothstep(theirs - mine, WINK[0], WINK[1]) * (1.0 - smoothstep(mine, 0.45, 0.7));
             self.awake[side] += (own - self.awake[side]) * (1.0 - (-WAKING * dt).exp());
             let lid = (1.0 - ((own - OPEN[0]) / (OPEN[1] - OPEN[0])).clamp(0.0, 1.0).powf(SLIT)).max(smoothstep(self.awake[side] - own, BLINK[0], BLINK[1]) * (1.0 - smoothstep(own, DROWSY[0], DROWSY[1]))).max(wink(own, other)) * (1.0 - wink(other, own));
-            self.lids[side] = self.steady_lids[side].next(lid, slow(LID), dt);
+            let downcast = smoothstep(moved[6], DOWNCAST[0], DOWNCAST[1]) * smoothstep(own, SHUT[0], SHUT[1]);
+            self.lids[side] = self.steady_lids[side].next(lid * (1.0 - LOWERED * downcast), slow(LID), dt);
             self.wide[side] = self.steady_wide[side].next(smoothstep(own, WIDE[0], WIDE[1]), slow(LID), dt);
         }
-        if self.lids[0].max(self.lids[1]) < 0.4 {
+        if self.lids[0].max(self.lids[1]) < 0.55 {
             self.gaze = [self.steady_gaze[0].next((moved[5] * GLANCE).clamp(-0.6, 0.6), slow(EYE), dt), self.steady_gaze[1].next((-moved[6] * GLANCE).clamp(-0.4, 0.40), slow(EYE), dt)];
         }
         let sway = wrap(moved[0].to_radians() - self.turned()).to_degrees();
@@ -301,10 +308,10 @@ impl Puppet {
         }
         let at = &self.at;
         let pinched: Sides = std::array::from_fn(|s| PINCH.iter().zip([at.cheek, at.sneer, at.smile[s]]).map(|(share, shape)| share * self.face[shape][s].max(0.0)).sum::<f32>() * (1.0 - self.lids[s]));
-        let drawn: Sides = std::array::from_fn(|s| (self.lids[s] - pinched[s]).max((0.085 - 0.34 * self.wide[s]) * (1.0 - self.lids[s]) + (-self.gaze[1]).max(0.0) * 0.95));
+        let drawn: Sides = std::array::from_fn(|s| (self.lids[s] - pinched[s]).max((0.085 - 0.34 * self.wide[s]) * (1.0 - self.lids[s]) + (-self.gaze[1]).max(0.0) * 0.95 * (1.0 - GLARING * self.wide[s])));
         let mut sides = self.face.clone();
         for s in 0..2 {
-            sides[at.squint][s] = (0.8 * self.face[at.squint][s] + 0.7 * self.face[at.cheek][s] + 0.44 * self.face[at.smile[s]][s]).clamp(0.0, 0.85) * (1.0 - self.lids[s]);
+            sides[at.squint][s] = (0.8 * self.face[at.squint][s] + 0.7 * self.face[at.cheek][s] + 0.44 * self.face[at.smile[s]][s]).clamp(0.0, 0.85) * (1.0 - self.lids[s]) * (1.0 - GLARING * self.wide[s]);
             let parted = self.face[at.jaw][s] + 0.5 * self.face[at.lower][s] + self.face[at.upper][s] + self.face[at.funnel][s];
             sides[at.close][s] = sides[at.close][s].max(0.10 * (1.0 - smoothstep(parted, 0.01, 0.16)));
             sides[at.sneer][s] += 0.03 * inhale.max(0.0);

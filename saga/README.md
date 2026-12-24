@@ -13,7 +13,7 @@ git clone --single-branch https://github.com/chelokot/sigrid
 sigrid/saga/play.sh
 ```
 
-The first start downloads the built model (105 MB) from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-2) with `fetch.sh`, then opens Chrome or prints the address to open. Built files stay out of git; `pack.sh` makes the packs, `packs.sha256` pins them.
+The first start downloads the built model (105 MB) from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-3) with `fetch.sh`, then opens Chrome or prints the address to open. Built files stay out of git; `pack.sh` makes the packs, `packs.sha256` pins them.
 
 ## Build it
 
@@ -70,7 +70,7 @@ What the person holds, she holds the viking way: a mug becomes a tankard with fo
 
 ### Setting it up
 
-Linux with a webcam and a Rust toolchain. The scene and the network weights (340 MB) come from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-2). They are for research and non-commercial use only, the licence texts are inside.
+Linux with a webcam and a Rust toolchain. The scene and the network weights (395 MB) come from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-3). They are for research and non-commercial use only, the licence texts are inside.
 
 ```bash
 saga/fetch.sh model mask

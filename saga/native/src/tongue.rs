@@ -29,6 +29,7 @@ const GAP: [f32; 2] = [17.0, 22.0];
 const AJAR: f32 = 0.42;
 const WIDEST: [f32; 2] = [0.6, 0.66];
 const DROOP: f32 = 0.35;
+const SOBER: f32 = 0.85;
 const LIFT: [f32; 2] = [1.3, 0.3];
 const LEAN: f32 = 0.6;
 const LOWEST: f32 = -1.0;
@@ -67,6 +68,7 @@ pub struct Tongue {
     own: [usize; 4],
     jaw: usize,
     frown: usize,
+    beams: [usize; 3],
     steady: [Steady; 3],
     sure: f32,
     pub at: [f32; 3],
@@ -74,7 +76,7 @@ pub struct Tongue {
 
 impl Tongue {
     pub fn new(id: impl Fn(&str) -> usize) -> Self {
-        Self { hushed: HUSHED.iter().map(|name| id(name)).collect(), lips: LIPS.iter().map(|&(name, gap, lift)| (id(name), gap, lift)).collect(), own: ["tongue", "tongueLift", "tongueFall", "tongueSide"].map(&id), jaw: id("jaw"), frown: id("frown"), steady: Default::default(), sure: 0.0, at: [0.0; 3] }
+        Self { hushed: HUSHED.iter().map(|name| id(name)).collect(), lips: LIPS.iter().map(|&(name, gap, lift)| (id(name), gap, lift)).collect(), own: ["tongue", "tongueLift", "tongueFall", "tongueSide"].map(&id), jaw: id("jaw"), frown: id("frown"), beams: ["smileL", "smileR", "cheek"].map(&id), steady: Default::default(), sure: 0.0, at: [0.0; 3] }
     }
 
     pub fn follow(&mut self, [sure, tip_x, tip_y, root_x, root_y]: [f32; 5], dt: f32) {
@@ -100,6 +102,9 @@ impl Tongue {
         }
         for &shape in &self.hushed {
             sides[shape].iter_mut().for_each(|v| *v *= 1.0 - clear);
+        }
+        for shape in self.beams {
+            sides[shape].iter_mut().for_each(|v| *v *= 1.0 - clear * SOBER);
         }
         sides[self.frown].iter_mut().for_each(|v| *v *= 1.0 - clear * (1.0 - DROOP));
         let sum = |pick: fn(&(usize, f32, f32)) -> f32| self.lips.iter().map(|lip| sides[lip.0][0].midpoint(sides[lip.0][1]) * pick(lip)).sum::<f32>();
