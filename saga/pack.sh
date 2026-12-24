@@ -14,4 +14,4 @@ pack() { tar c --owner=0 --group=0 --numeric-owner --sort=name "${@:2}" | gzip -
 pack sigrid-model.tar.gz --exclude=assets/mask assets &
 pack sigrid-mask.tar.gz assets/mask "$MODELS"/weights/{glr16,hands16,palms16,instanthmr-medium-fit1,mhr-body}.onnx "$LICENCES" &
 wait
-(cd packs && sha256sum sigrid-model.tar.gz sigrid-mask.tar.gz) | tee packs.sha256
+(cd packs && sha256sum sigrid-model.tar.gz sigrid-mask.tar.gz three-*.tgz) | tee packs.sha256

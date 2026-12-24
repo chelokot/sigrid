@@ -6,7 +6,7 @@ Self-contained successor of the `viewer/` demo: a head fitted to scan-based prop
 
 ## Run it
 
-Any GPU with WebGL 2, needs `curl`, `python3` and `npm`:
+Any GPU with WebGL 2, needs only `curl` and `python3`:
 
 ```bash
 git clone --single-branch https://github.com/chelokot/sigrid
