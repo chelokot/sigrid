@@ -1,4 +1,10 @@
-# Sigrid · Jiggle Lab
+# Sigrid
+
+![Sigrid](saga/release/Portrait.jpg)
+
+The current character, her world and the live webcam mask are in [`saga/`](saga/README.md). To see her: `saga/play.sh`. Everything below describes the first version.
+
+# Jiggle Lab
 
 Sigrid is an adult Viking built procedurally in Blender. The web viewer opens on **Sway**. Drag to orbit, click the character to send a ripple across the surface, and switch between the studio and the playable fjord.
 

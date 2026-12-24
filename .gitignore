@@ -13,3 +13,4 @@ saga/release/*
 !saga/release/Portrait.jpg
 !saga/release/Village.jpg
 target/
+saga/packs/

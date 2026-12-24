@@ -4,6 +4,19 @@
 
 Self-contained successor of the `viewer/` demo: a head fitted to scan-based proportions, real strand hair and fur, layered costume with simulated cloth, a furnished fjord village with sunset, aurora and blizzard, a playable third-person mode and a rendered film.
 
+## Run it
+
+Any GPU with WebGL 2, needs `curl`, `python3` and `npm`:
+
+```bash
+git clone --single-branch https://github.com/chelokot/sigrid
+sigrid/saga/play.sh
+```
+
+The first start downloads the built model (105 MB) from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-1) with `fetch.sh`, then opens Chrome or prints the address to open. Built files stay out of git; `pack.sh` makes the packs, `packs.sha256` pins them.
+
+## Build it
+
 | Command | Result |
 | --- | --- |
 | `saga/play.sh` | Playable build in Chrome on the discrete GPU |
