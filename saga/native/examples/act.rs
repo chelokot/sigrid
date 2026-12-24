@@ -3,7 +3,7 @@ use sigrid::{asset::Asset, double::Double, face::{Anatomy, Person}, net::{Engine
 use std::{io::Write, path::Path};
 use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 
-const WARM: f64 = 1.5;
+const WARM: f64 = 6.0;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();

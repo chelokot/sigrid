@@ -8,10 +8,12 @@ const FILM: u64 = 1_500_000_000;
 const SHELF: u64 = 3_000_000_000;
 const LESSON: f64 = 13.0;
 const SPARE: u64 = 4_000_000_000;
+const OPENING: usize = 2;
+const BUSY: f32 = 4.0;
 
 pub enum Note {
     Frame { id: u32, at: f64, bytes: Vec<u8> },
-    Sight { id: u32, at: f64, sight: Vec<u8> },
+    Sight { id: u32, at: f64, sight: Vec<u8>, worth: f32 },
     Signs(Vec<f32>),
     Event { at: f64, text: String },
 }
@@ -57,22 +59,32 @@ fn tidy(shelf: &Path) -> Result<()> {
     Ok(())
 }
 
+fn worth(sight: &Sight) -> f32 {
+    let hands = sight.hands.iter().flatten().count() as f32;
+    f32::from(u8::from(sight.marks.is_some())) + BUSY * hands * hands
+}
+
 fn write(folder: PathBuf, notes: Receiver<Note>) -> Result<()> {
     let open = |name: &str| File::create(folder.join(name)).map(BufWriter::new);
+    let film = |reel: usize| format!("camera-{reel:04}.mjpg");
     let (mut frames, mut sights, mut signs, mut log) = (open("frames.bin")?, open("sights.bin")?, open("signs.bin")?, open("log.txt")?);
     let (mut reel, mut count, mut offset, mut filmed) = (None::<BufWriter<File>>, 0usize, 0u64, 0u64);
-    let mut rows = 0;
+    let (mut rows, mut kept) = (0, Vec::<(usize, f32)>::new());
     for note in notes {
         match note {
             Note::Frame { id, at, bytes } => {
                 if count % REEL == 0 {
-                    reel = if spare(&folder) > SPARE { Some(open(&format!("camera-{:04}.mjpg", count / REEL))?) } else { None };
-                    offset = 0;
-                    while filmed > FILM {
-                        let oldest = reels(&folder).remove(0);
-                        filmed -= fs::metadata(&oldest)?.len();
-                        fs::remove_file(oldest)?;
+                    let dullest = |kept: &[(usize, f32)]| (OPENING.min(kept.len())..kept.len()).min_by(|&a, &b| kept[a].1.total_cmp(&kept[b].1));
+                    while let Some(k) = dullest(&kept).filter(|&k| filmed > FILM || kept[k].1 == 0.0) {
+                        let path = folder.join(film(kept.remove(k).0));
+                        filmed -= fs::metadata(&path)?.len();
+                        fs::remove_file(path)?;
                     }
+                    reel = if spare(&folder) > SPARE { Some(open(&film(count / REEL))?) } else { None };
+                    if reel.is_some() {
+                        kept.push((count / REEL, 0.0));
+                    }
+                    offset = 0;
                 }
                 if let Some(reel) = &mut reel {
                     reel.write_all(&bytes)?;
@@ -86,7 +98,10 @@ fn write(folder: PathBuf, notes: Receiver<Note>) -> Result<()> {
                 }
                 count += 1;
             }
-            Note::Sight { id, at, sight } => {
+            Note::Sight { id, at, sight, worth } => {
+                if let Some(last) = kept.last_mut() {
+                    last.1 += worth;
+                }
                 sights.write_all(&id.to_le_bytes())?;
                 sights.write_all(&at.to_le_bytes())?;
                 sights.write_all(&(sight.len() as u32).to_le_bytes())?;
@@ -143,7 +158,7 @@ impl Recorder {
 
     pub fn sight(&self, id: u32, at: Option<f64>, sight: &Sight) -> Result<()> {
         if self.out.is_some() {
-            self.note(Note::Sight { id, at: at.unwrap_or_else(|| self.now()), sight: bincode::serialize(sight)? });
+            self.note(Note::Sight { id, at: at.unwrap_or_else(|| self.now()), sight: bincode::serialize(sight)?, worth: worth(sight) });
         }
         Ok(())
     }
@@ -166,7 +181,7 @@ impl Take {
 
 const TIMES: [&str; 10] = ["time", "frame", "step", "delay", "decode", "watch", "follow", "live", "draw", "queue"];
 const POSE: [&str; 14] = ["sway", "nod", "lean", "aside", "ahead", "yaw", "placeX", "placeY", "placeZ", "zoom", "eyeX", "eyeY", "gazeX", "gazeY"];
-const STATE: [&str; 16] = ["face", "haze", "handL", "handR", "touchL", "touchR", "clear", "gapThumb", "gapFingers", "miss", "aimL.X", "aimL.Y", "aimL.Z", "aimR.X", "aimR.Y", "aimR.Z"];
+const STATE: [&str; 20] = ["face", "haze", "handL", "handR", "touchL", "touchR", "holdL", "holdR", "sipL", "sipR", "clear", "gapThumb", "gapFingers", "miss", "aimL.X", "aimL.Y", "aimL.Z", "aimR.X", "aimR.Y", "aimR.Z"];
 const BONES: [&str; 13] = ["head", "hand_l", "hand_r", "thumb_03_l", "index_03_l", "middle_03_l", "ring_03_l", "pinky_03_l", "thumb_03_r", "index_03_r", "middle_03_r", "ring_03_r", "pinky_03_r"];
 
 pub fn names(shapes: &[String]) -> Vec<String> {
@@ -182,7 +197,7 @@ pub fn signs(times: [f32; 10], double: &Double, mime: &Mime, sight: Option<&Sigh
     let [thumb, fingers] = double.sigrid.fingers(&pose.reaches);
     let mut row = times.to_vec();
     row.extend([pose.sway, pose.nod, pose.lean, pose.aside, pose.ahead, mime.yaw, mime.place.x, mime.place.y, mime.place.z, double.framing().zoom, mime.eyes[0][0], mime.eyes[0][1], gaze[0][0].midpoint(gaze[1][0]) as f32, gaze[0][1].midpoint(gaze[1][1]) as f32]);
-    row.extend([f32::from(u8::from(marks.is_some())), marks.map_or(0.0, |m| m.haze()), pose.reaches[0].share, pose.reaches[1].share, pose.reaches[0].touch, pose.reaches[1].touch, f32::from(u8::from(double.sigrid.clear)), thumb, fingers, double.reader.miss as f32]);
+    row.extend([f32::from(u8::from(marks.is_some())), marks.map_or(0.0, |m| m.haze()), pose.reaches[0].share, pose.reaches[1].share, pose.reaches[0].touch, pose.reaches[1].touch, pose.reaches[0].hold.share, pose.reaches[1].hold.share, pose.reaches[0].hold.sip, pose.reaches[1].hold.sip, f32::from(u8::from(double.sigrid.clear)), thumb, fingers, double.reader.miss as f32]);
     pose.reaches.iter().for_each(|reach| row.extend(reach.palm_at.to_array()));
     let hands = ["hand_l", "hand_r"].map(|name| skeleton.bones[skeleton.id(name)].world);
     for name in BONES {

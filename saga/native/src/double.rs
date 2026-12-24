@@ -1,4 +1,4 @@
-use crate::{arms::Gestures, asset::Asset, contact::smoothstep, face::{Anatomy, CENTRE, FOCAL, Marks, Person, Reader}, keeper::Keeper, lids::Lids, loot::Held, mimic::Mimic, net::{Engine, Image}, puppet::{Mime, Puppet}, sigrid::Sigrid, stage::Framing, tongue, watch::Sight};
+use crate::{arms::Gestures, asset::Asset, contact::smoothstep, face::{Anatomy, CENTRE, FOCAL, Marks, Person, Reader}, helm::Wardrobe, keeper::Keeper, lids::Lids, loot::Held, mimic::Mimic, net::{Engine, Image}, puppet::{Mime, Puppet}, sigrid::Sigrid, stage::Framing, tongue, watch::Sight};
 use anyhow::Result;
 use glam::{Quat, Vec3};
 use std::{sync::Arc, thread::JoinHandle};
@@ -28,6 +28,7 @@ pub struct Double {
     pub puppet: Puppet,
     gestures: Gestures,
     keeper: Keeper,
+    pub wardrobe: Wardrobe,
     pub sigrid: Sigrid,
 }
 
@@ -41,7 +42,7 @@ impl Double {
         for _ in 0..90 {
             sigrid.update(STEP, &Default::default());
         }
-        Ok(Self { anatomy: Arc::new(anatomy), lids: Lids::new(engine)?, tongue: tongue::Watcher::new(engine)?, lesson: None, near: 1.0, person, reader: Reader::default(), puppet, gestures: Gestures::default(), keeper: Keeper::default(), sigrid })
+        Ok(Self { anatomy: Arc::new(anatomy), lids: Lids::new(engine)?, tongue: tongue::Watcher::new(engine)?, lesson: None, near: 1.0, person, reader: Reader::default(), puppet, gestures: Gestures::default(), keeper: Keeper::default(), wardrobe: Wardrobe::new(Some(0)), sigrid })
     }
 
     pub fn study(&mut self) {
@@ -105,6 +106,7 @@ impl Double {
                 self.puppet.trunk(body, sight.marks.as_ref().map(|_| self.reader.sway()), dt * 2.0);
             }
             self.keeper.follow(sight.things.as_deref(), &sight.hands, sight.marks.as_ref(), dt);
+            self.wardrobe.follow(sight.things.as_deref(), sight.marks.as_ref(), dt);
             let lids = self.lids.open(image, &self.reader, &self.person)?;
             self.puppet.follow(&self.person, sight.marks.as_ref().map(|marks| (&self.reader, marks)), &sight.hands, self.keeper.drinking(), lids, dt);
             if let Some(licking) = licking {
@@ -117,7 +119,7 @@ impl Double {
     }
 
     pub fn held(&self) -> Vec<Held> {
-        self.keeper.shown(&self.sigrid)
+        self.wardrobe.shown(self.sigrid.head()).into_iter().chain(self.keeper.shown(&self.sigrid)).collect()
     }
 
     pub fn live(&mut self, dt: f32) -> Mime {
@@ -129,6 +131,7 @@ impl Double {
         self.sigrid.skeleton.heading = SPOT[2] + mime.yaw;
         let at = Vec3::new(SPOT[0], 0.0, SPOT[1]) + Quat::from_rotation_y(SPOT[2]) * mime.place;
         (self.sigrid.skeleton.place.x, self.sigrid.skeleton.place.z, mime.pose.rise) = (at.x, at.z, at.y);
+        self.sigrid.crown(self.wardrobe.update(dt));
         let steps = (dt / LEAP).ceil();
         for _ in 0..steps as usize {
             self.sigrid.update(dt / steps, &mime.pose);

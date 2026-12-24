@@ -12,7 +12,7 @@ from saga.forge.tailor import Piece, unit
 
 WORK = Path(__file__).resolve().parents[1] / "work"
 KINDS = {name: k for k, name in enumerate(("wool", "leather", "darkleather", "metal", "linen", "knit", "boot", "steel", "wood", "amber", "shorts", "hide"))}
-KINDS |= {name: 14 + k for k, name in enumerate(("foam", "roast", "flesh", "bone", "golden", "pulp", "crust", "crumb", "scales", "horn"))}
+KINDS |= {name: 14 + k for k, name in enumerate(("foam", "roast", "flesh", "bone", "golden", "pulp", "crust", "crumb", "scales", "horn", "feather", "raven", "ramhorn"))}
 NOBODY = np.zeros(1)
 UP, OUT, FACE = np.eye(3)[1], np.eye(3)[0], -np.eye(3)[2]
 GRIP = 0.0142
@@ -191,17 +191,6 @@ def apple(stage):
     return pieces + knife(0.108)
 
 
-def loaf(stage):
-    centre = UP * 0.108
-    def shape(way):
-        cut = np.minimum(np.abs(way[..., 0]), np.abs(way[..., 1]))
-        flat = 1 / np.sqrt(way[..., 0] ** 2 / 0.066 ** 2 + way[..., 1] ** 2 / 0.058 ** 2 + way[..., 2] ** 2 / 0.040 ** 2)
-        return flat * (1 + 0.03 * noise(way * 3, 8) - 0.045 * np.exp(-(cut / 0.045) ** 2) * (np.abs(way[..., 2]) > 0.35))
-    spots = [(UP * 0.052 + FACE * 0.012, 0.030), (UP * 0.036 + OUT * 0.042 + FACE * 0.006, 0.029), (UP * 0.030 - OUT * 0.044 + FACE * 0.010, 0.030)]
-    bites = [ball_ for k, (at, size) in enumerate(spots[:stage]) for ball_ in bite(at, size, at, k + 11)]
-    return star(centre, shape, bites, "crust", "crumb") + knife(0.100)
-
-
 def fish(stage):
     centre = UP * 0.150
     def shape(way):
@@ -264,15 +253,18 @@ def felt(points, count=64):
     return points[chosen]
 
 
-MOUTHS = {"tankard": OUT * (WALL + WIDE) + UP * (TOP + 0.002) + FACE * (SLIM - 0.003), "horn": HORN[-1] + FACE * 0.045 + UP * 0.003, "leg": UP * 0.194 + FACE * 0.045, "apple": UP * 0.118 + FACE * 0.041, "loaf": UP * 0.160 + FACE * 0.010, "fish": UP * 0.226 + FACE * 0.010}
+MOUTHS = {"tankard": OUT * (WALL + WIDE) + UP * (TOP + 0.002) + FACE * (SLIM - 0.003), "horn": HORN[-1] + FACE * 0.045 + UP * 0.003, "leg": UP * 0.194 + FACE * 0.045, "apple": UP * 0.118 + FACE * 0.041, "fish": UP * 0.226 + FACE * 0.010}
 
 
 def main(out):
     foamy = OUT * (WALL + WIDE) + UP * (TOP - 0.001)
     shelf = {"tankard": (tankard(), "tankard"), "foam": (foam(foamy, SLIM - 0.0068, 2, [(0.9, 0.040, 0.0085, 0.003), (1.35, 0.022, 0.0075, 0.002), (2.6, 0.030, 0.0080, 0.002), (4.1, 0.050, 0.0085, 0.004), (4.5, 0.024, 0.0070, 0.002), (5.4, 0.032, 0.0080, 0.003)]), "tankard"), "horn": (horn(), "horn")}
-    for name, make in (("leg", leg), ("apple", apple), ("loaf", loaf), ("fish", fish)):
+    for name, make in (("leg", leg), ("apple", apple), ("fish", fish)):
         for stage in range(4):
             shelf[f"{name}{stage}"] = (make(stage), name)
+    from saga.forge.helms import HELMS, Head, bulk
+    head = Head()
+    shelf |= {name: (make(head), name) for name, make in HELMS.items()}
     grasp = json.loads((WORK / "grasp.json").read_text())
     upright = lambda v: [v[0], v[2], -v[1]]
     data, arrays, pieces = b"", {}, {}
@@ -283,7 +275,8 @@ def main(out):
         n = np.concatenate([tl.weld_normals(q.points, q.tris) for q in parts])
         for key, value in zip(columns, (p, n, uv, e, m, t + base)):
             columns[key].append(value)
-        pieces[name] = {"first": first, "count": 3 * len(t), "feel": felt(p).round(4).tolist(), "mouth": np.round(MOUTHS[slot], 4).tolist()}
+        feel, aim = bulk(p, head) if name in HELMS else (felt(p), np.zeros((0, 3)))
+        pieces[name] = {"first": first, "count": 3 * len(t), "feel": feel.round(4).tolist(), "aim": aim.round(3).tolist(), "mouth": np.round(MOUTHS.get(slot, np.zeros(3)), 4).tolist()}
         base, first = base + len(p), first + 3 * len(t)
         print(f"{name:9s} {len(t):6d} triangles, {np.round(np.ptp(p, 0) * 1000).astype(int)} mm")
     for name, parts in columns.items():

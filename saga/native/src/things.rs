@@ -1,4 +1,4 @@
-use crate::net::{Crop, Engine, Image, Net};
+use crate::net::{Engine, Image, Net};
 use anyhow::Result;
 use glam::Vec2;
 use ort::value::TensorRef;
@@ -51,27 +51,30 @@ impl Thing {
 
 pub struct Watcher {
     net: Net,
-    bytes: Vec<u8>,
     pixels: Vec<f32>,
 }
 
 impl Watcher {
     pub fn new(engine: &Engine) -> Result<Self> {
-        Ok(Self { net: engine.mixed("things.onnx", &["logits", "pred_boxes"])?, bytes: vec![0; 3 * SIDE * SIDE], pixels: vec![0.0; 3 * SIDE * SIDE] })
+        Ok(Self { net: engine.mixed("things.onnx", &["logits", "pred_boxes"])?, pixels: vec![0.0; 3 * SIDE * SIDE] })
     }
 
     pub fn see(&mut self, image: &Image) -> Result<Vec<Thing>> {
-        let crop = Crop::around([image.wide as f32 / 2.0, image.high as f32 / 2.0], image.wide as f32, SIDE);
-        crop.cut(image, [SIDE, SIDE], 114, &mut self.bytes);
-        for (k, pixel) in self.bytes.chunks_exact(3).enumerate() {
-            (0..3).for_each(|c| self.pixels[c * SIDE * SIDE + k] = f32::from(pixel[c]) / 255.0);
+        let whole = Vec2::new(image.wide as f32, image.high as f32);
+        for (k, spot) in (0..SIDE * SIDE).map(|k| (k, Vec2::new((k % SIDE) as f32, (k / SIDE) as f32) + 0.5)) {
+            let at = (spot * whole / SIDE as f32 - 0.5).max(Vec2::ZERO);
+            let (near, part) = (at.floor(), at.fract());
+            for c in 0..3 {
+                let pixel = |x: usize, y: usize| f32::from(image.pixels[((near.y as usize + y).min(image.high - 1) * image.wide + (near.x as usize + x).min(image.wide - 1)) * 3 + c]);
+                let row = |y: usize| pixel(0, y) + (pixel(1, y) - pixel(0, y)) * part.x;
+                self.pixels[c * SIDE * SIDE + k] = (row(0) + (row(1) - row(0)) * part.y) / 255.0;
+            }
         }
         let found = self.net.run(&[("pixel_values", TensorRef::from_array_view(([1, 3, SIDE, SIDE], &self.pixels[..]))?.upcast_ref())])?;
         let mut things: Vec<Thing> = found[0].chunks_exact(CLASSES).zip(found[1].chunks_exact(4)).flat_map(|(scores, area)| {
             NAMES.iter().filter_map(|&(kind, classes)| {
                 let sure = 1.0 / (1.0 + (-classes.iter().map(|&c| scores[c]).fold(f32::MIN, f32::max)).exp());
-                let [x, y] = crop.back(area[0] * SIDE as f32, area[1] * SIDE as f32);
-                (sure > SURE).then(|| Thing { kind, sure, centre: Vec2::new(x, y), size: Vec2::new(area[2], area[3]) * SIDE as f32 / crop.scale })
+                (sure > SURE).then(|| Thing { kind, sure, centre: Vec2::new(area[0], area[1]) * whole, size: Vec2::new(area[2], area[3]) * whole })
             }).collect::<Vec<_>>()
         }).collect();
         things.sort_by(|a, b| b.sure.total_cmp(&a.sure));

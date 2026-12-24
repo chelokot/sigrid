@@ -16,3 +16,8 @@
     s.color = mix(vec3(.50, .31, .11), vec3(.17, .085, .032), rim) * (.65 + .7 * n); s.rough = .32 + .2 * rim; s.metal = .50; s.height = .0006 * (1. - rim); s.sheen = 0.; s.coat = .7; }
   else if (kind == 23) { float n = fbm(vRestPosition * vec3(60., 12., 60.)), f = fbm(vRestPosition * vec3(420., 26., 420.)), pale = smoothstep(-.02, .10, vRestPosition.y + .06 * (n - .5)) * (1. - .75 * smoothstep(.09, .17, vRestPosition.y));
     s.color = mix(vec3(.050, .030, .020), vec3(.62, .47, .29), pale) * (.70 + .55 * f); s.rough = .26 + .14 * f; s.metal = 0.; s.height = .0003 * f; s.sheen = 0.; s.coat = .8; }
+  else if (kind == 24) { float barb = fract((p.y - abs(p.x) * 1.5) * 900.), n = fbm(vRestPosition * 70.), root = smoothstep(.055, .0, p.y); s.color = mix(vec3(.80, .77, .71), vec3(.96, .94, .90), n) * (.80 + .20 * smoothstep(0., .5, barb)); s.color = mix(s.color, vec3(.55, .43, .30), root * .35);
+    s.rough = .62; s.metal = 0.; s.height = .00022 * smoothstep(0., .6, barb); s.sheen = .35; s.coat = 0.; }
+  else if (kind == 25) { float barb = fract((p.y - abs(p.x) * 1.5) * 900.), n = fbm(vRestPosition * 55.); s.color = mix(vec3(.010, .011, .016), vec3(.030, .040, .075), n) * (.75 + .35 * smoothstep(0., .5, barb));
+    s.rough = .30 + .15 * n; s.metal = .25; s.height = .0002 * smoothstep(0., .6, barb); s.sheen = .15; s.coat = .55; }
+  else if (kind == 26) { float n = fbm(vRestPosition * 45.), f = fbm(vec3(p * vec2(60., 900.), 1.)); s.color = mix(vec3(.16, .105, .062), vec3(.52, .41, .28), .25 + .75 * n) * (.65 + .55 * f); s.rough = .48 + .2 * f; s.metal = 0.; s.height = .0007 * f; s.sheen = 0.; s.coat = .25; }

@@ -1,9 +1,10 @@
-use crate::{body::Body, contact::{FAR, Hull, region, smoothstep}, fingers::{Feel, Fingers, Grip}, hands::{Hand, JOINTS}, loot::Grasp, skeleton::Skeleton, steady::{Noise, Spring, Steady, Steady3, Swivel}};
-use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
+use crate::{body::Body, contact::{FAR, Hull, region, smoothstep}, fingers::{Feel, Fingers, Grip}, hands::{Hand, JOINTS}, loot::{Grasp, Lace}, skeleton::Skeleton, steady::{Noise, Spring, Steady, Steady3, Swivel}};
+use glam::{FloatExt, Mat3, Mat4, Quat, Vec2, Vec3};
 
 const SMALLER: f32 = 0.90;
 const VIEW: f32 = 1.75;
 const KNUCKLE: usize = 9;
+const MIDDLE: usize = 12;
 const TIPS: [usize; 6] = [4, 8, 12, 16, 20, 9];
 const PALM: [f32; 2] = [0.035, 0.008];
 const HOLD: f32 = 2.5;
@@ -33,7 +34,15 @@ const FAINT: f32 = 0.001;
 const TILTS: [f32; 2] = [-1.25, 0.35];
 const ASIDE: f32 = 0.9;
 const LIPS: Vec3 = Vec3::new(0.0, -0.0635, 0.0);
+const ARRIVAL: f32 = 0.08;
+const BLINK: f32 = 0.1;
 const CRUST: f32 = 0.004;
+const CROSSED: [f32; 2] = [0.0, 0.03];
+pub const LACED: f32 = 0.5;
+const LACING: f32 = 5.0;
+const UNLACED: f32 = 0.19;
+const CHEEK: f32 = 0.075;
+const JAW: [f32; 2] = [-0.15, -0.09];
 const LAZY: f32 = 0.02;
 const LEAD: f32 = 0.020;
 const PAD: f32 = 0.010;
@@ -64,15 +73,21 @@ pub struct Reach {
     grip: Grip,
     pub touch: f32,
     pub hold: Hold,
+    pub lace: f32,
+    apart: f32,
 }
 
 impl Default for Reach {
     fn default() -> Self {
-        Self { share: 0.0, palm_at: Vec3::ZERO, elbow: Vec3::NEG_Y, palm: Mat3::IDENTITY, mark: Vec3::ZERO, shares: [0.0; 6], grip: Grip::default(), touch: 0.0, hold: Hold::default() }
+        Self { share: 0.0, palm_at: Vec3::ZERO, elbow: Vec3::NEG_Y, palm: Mat3::IDENTITY, mark: Vec3::ZERO, shares: [0.0; 6], grip: Grip::default(), touch: 0.0, hold: Hold::default(), lace: 0.0, apart: 0.0 }
     }
 }
 
 impl Reach {
+    pub fn laced(palm_at: Vec3, palm: Mat3, apart: f32) -> Self {
+        Self { share: 1.0, palm_at, palm, lace: 1.0, apart, ..Self::default() }
+    }
+
     pub fn holding(palm_at: Vec3, palm: Mat3, hold: Hold) -> Self {
         Self { share: 1.0, palm_at, palm, hold, ..Self::default() }
     }
@@ -92,6 +107,7 @@ fn facing(point: Vec3) -> Vec3 {
 #[derive(Default)]
 struct Track {
     goal: Reach,
+    present: f32,
     absent: f32,
     lowered: f32,
     wrist: Vec3,
@@ -113,6 +129,10 @@ struct Track {
 pub struct Gestures {
     tracks: [Track; 2],
     eyes: Option<Vec3>,
+    crossed: bool,
+    apart: Steady,
+    lace: f32,
+    gap: f32,
 }
 
 impl Gestures {
@@ -130,7 +150,7 @@ impl Gestures {
                 continue;
             };
             if track.goal.share == 0.0 {
-                *track = Track { goal: track.goal, elbow: track.elbow, wrist: track.wrist, ..Track::default() };
+                *track = Track { present: track.present, goal: track.goal, elbow: track.elbow, wrist: track.wrist, ..Track::default() };
             }
             let nearer = |j: usize| eyes.z - hand.depth - hand.solid[j].z;
             let across = |at: Vec2| (at - lens.1) / lens.0 * eyes.z - eyes.truncate();
@@ -144,6 +164,7 @@ impl Gestures {
             if track.leaps == PROOF {
                 (track.place, track.depth) = Default::default();
             }
+            track.present += dt;
             (track.leaps, track.absent, track.lowered) = (0, 0.0, 0.0);
             let solid: [Vec3; JOINTS] = hand.solid.map(facing);
             let palm = frame(&[solid[0], solid[5], solid[9], solid[17]]);
@@ -172,20 +193,31 @@ impl Gestures {
             track.goal.palm = Mat3::from_quat(track.turn.next(turn, TURN.thick(trust), dt));
             track.goal.grip = track.feel.follow(&solid, palm, side, trust, dt);
         }
+        if let ([Some(left), Some(right)], Some(eyes)) = (hands, self.eyes) {
+            let way = |j: usize| (left.flat[j] - right.flat[j]) / lens.0 * eyes.z;
+            let (knuckles, tips) = (way(KNUCKLE), way(MIDDLE));
+            let past = -tips.dot(knuckles.normalize());
+            self.crossed = past > CROSSED[usize::from(!self.crossed)] && knuckles.length() < UNLACED;
+            self.gap = self.apart.next(knuckles.length(), DEPTH.thick(1.0), dt);
+        }
+        self.crossed &= hands.iter().any(Option::is_some);
     }
 
     pub fn update(&mut self, holds: [Hold; 2], dt: f32) -> [Reach; 2] {
+        let laced = self.crossed && self.tracks.iter().all(|track| track.goal.share > LACED) && holds.iter().all(|hold| hold.share == 0.0);
+        self.lace = (self.lace + if laced { LACING } else { -LACING } * dt).clamp(0.0, 1.0);
+        let (lace, apart) = (self.lace, self.gap);
         let mut holds = holds.into_iter();
         self.tracks.each_mut().map(|track| {
             track.goal.hold = holds.next().unwrap();
-            let firm = track.goal.hold.share > 0.5;
-            let up = track.goal.palm_at != Vec3::ZERO && (firm || track.lowered < DOUBT && track.absent < HOLD);
+            let firm = track.goal.hold.share > 0.5 || self.crossed && lace > 0.5;
+            let up = track.goal.palm_at != Vec3::ZERO && (track.goal.share > 0.0 || track.present > ARRIVAL) && (firm || track.lowered < DOUBT && track.absent < HOLD);
             if track.goal.share == 0.0 {
                 track.spring = Spring::rest(track.goal.palm_at);
             }
             let share = track.rise.pull(Vec3::X * f32::from(u8::from(up)), if up { RISE } else { FALL }, dt).x;
             track.goal.share = if !up && share < GONE { 0.0 } else { share };
-            Reach { palm_at: track.spring.pull(track.goal.palm_at, LAG, dt), ..track.goal }
+            Reach { palm_at: track.spring.pull(track.goal.palm_at, LAG, dt), lace, apart, ..track.goal }
         })
     }
 }
@@ -193,6 +225,9 @@ impl Gestures {
 impl Track {
     fn vanish(&mut self, dt: f32) {
         self.absent += dt;
+        if self.absent > BLINK {
+            self.present = 0.0;
+        }
         if self.wrist.y < LOW {
             self.lowered += dt;
         } else if self.goal.share > 0.0 && self.absent > DOUBT {
@@ -346,11 +381,14 @@ impl Arms {
     }
 
     pub fn reach(&self, skeleton: &mut Skeleton, eyes: Vec3, scene: Quat, reaches: &[Reach; 2]) {
+        let laid = reaches.each_ref().map(|reach| (Mat3::from_quat(scene) * reach.palm, eyes + scene * reach.palm_at));
+        let lace = (reaches[0].lace > 0.0).then(|| self.grasp.lace(UNLACED.lerp(reaches[0].apart, smoothstep(reaches[0].lace, LACED, 1.0))));
+        let near = smoothstep(reaches[0].lace, 0.0, LACED);
+        let laid = lace.as_ref().map_or(laid, |lace| self.knit(skeleton, lace, laid, near));
         for (side, (limb, reach)) in self.limbs.iter().zip(reaches).enumerate() {
             if reach.share > 0.0 {
-                let touch = smoothstep(reach.touch, 0.0, FIRM) * (1.0 - reach.hold.share);
-                let palm = Mat3::from_quat(scene) * reach.palm;
-                let at = eyes + scene * reach.palm_at;
+                let touch = smoothstep(reach.touch, 0.0, FIRM) * (1.0 - reach.hold.share) * (1.0 - near);
+                let (palm, at) = laid[side];
                 let (palm, at) = if reach.hold.share > 0.0 { self.lift(skeleton, side, palm, at, eyes, scene, reach.hold) } else { (palm, at) };
                 let calm: Vec<Quat> = limb.all().map(|b| skeleton.bones[b].turn).collect();
                 limb.reach(skeleton, None, at, scene, palm, reach);
@@ -360,14 +398,33 @@ impl Arms {
                 let tip = (at + hang).lerp(mark + ahead * self.face.way_out(skeleton, mark, PAD, ahead).unwrap_or(0.0), touch);
                 let (swing, out) = if touch > 0.0 { self.part(skeleton, limb, touching, tip, ahead) } else { (Quat::IDENTITY, 0.0) };
                 let (swing, tip) = (Quat::IDENTITY.slerp(swing, touch), tip + ahead * out * touch);
-                let at = self.berths.iter().fold(tip - swing * hang, |at, berth| at.lerp(berth.clear(skeleton, at), 1.0 - touch));
+                let at = self.berths.iter().fold(tip - swing * hang, |at, berth| at.lerp(berth.clear(skeleton, at), (1.0 - touch) * (1.0 - near)));
                 limb.reach(skeleton, Some(&self.trunk), at, scene, Mat3::from_quat(swing) * palm, reach);
                 if reach.hold.share > 0.0 {
-                    limb.fingers.hold(skeleton, &self.grasp.grip, reach.hold.share);
+                    limb.fingers.hold(skeleton, &self.grasp.grip.turns, reach.hold.share);
+                }
+                if let Some(lace) = &lace {
+                    limb.fingers.hold(skeleton, &lace.turns, near);
                 }
                 limb.settle(skeleton, &calm, reach.share);
             }
         }
+    }
+
+    fn knit(&self, skeleton: &Skeleton, lace: &Lace, laid: [(Mat3, Vec3); 2], near: f32) -> [(Mat3, Vec3); 2] {
+        let [(left, left_at), (right, right_at)] = laid;
+        let aside = (left_at - right_at).normalize();
+        let up = (left.x_axis + right.x_axis).reject_from_normalized(aside).normalize();
+        let pair = Mat3::from_cols(aside, up, aside.cross(up));
+        let own = [0, 1].map(|side| pair * (lace.hands[side].wrist + lace.hands[side].along * self.limbs[side].palm));
+        let centre = left_at.midpoint(right_at) - own[0].midpoint(own[1]);
+        let push = own.map(|own| self.berths.iter().fold(centre + own, |at, berth| berth.clear(skeleton, at)) - centre - own);
+        let push = if push[0].length() > push[1].length() { push[0] } else { push[1] };
+        std::array::from_fn(|side| {
+            let (palm, at) = laid[side];
+            let goal = pair * lace.hands[side].palm();
+            (Mat3::from_quat(Quat::from_mat3(&palm).slerp(Quat::from_mat3(&goal), near)), at.lerp(centre + push + own[side], near))
+        })
     }
 
     pub fn gripping(&self, side: usize, held: Mat3) -> Mat3 {
@@ -393,6 +450,8 @@ impl Arms {
         let at = at.lerp(lips - own(piece.mouth) - arm, hold.sip);
         let far = piece.feel.iter().map(|&point| at + arm + own(point)).flat_map(|point| [&self.face, &self.trunk].map(|shell| out(shell, point, CRUST)));
         let at = at + ahead * far.fold(0.0, f32::max);
+        let over = piece.feel.iter().map(|&point| scene.inverse() * (at + arm + own(point) - eyes)).map(|seen| (CHEEK + way * seen.x).max(0.0) * smoothstep(seen.y, JAW[0], JAW[1]));
+        let at = at - scene * Vec3::X * way * over.fold(0.0, f32::max) * (1.0 - hold.sip) * hold.share;
         (Mat3::from_quat(Quat::from_mat3(&palm).slerp(Quat::from_mat3(&self.gripping(side, held)), hold.share)), at)
     }
 

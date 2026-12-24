@@ -1,5 +1,5 @@
 use glam::{Quat, Vec2, Vec3};
-use sigrid::{arms::Gestures, asset::Asset, contact::{Hull, region}, hands::Hand, sigrid::{Pose, Sigrid}, skeleton::Skeleton};
+use sigrid::{arms::{Gestures, Hold}, asset::Asset, contact::{Hull, region}, hands::Hand, sigrid::{Pose, Sigrid}, skeleton::Skeleton};
 use std::path::Path;
 
 const STEP: f32 = 1.0 / 30.0;
@@ -61,7 +61,7 @@ fn finger_lands_where_it_points() {
         let mut least = f32::MAX;
         for _ in 0..90 {
             gestures.follow(&[None, Some(hand.clone())], Some(EYES), None, LENS, STEP);
-            sigrid.update(STEP, &Pose { reaches: gestures.update(STEP), ..Pose::default() });
+            sigrid.update(STEP, &Pose { reaches: gestures.update([Hold::default(); 2], STEP), ..Pose::default() });
             least = least.min(sigrid.closest()[0]);
         }
         let bone = &sigrid.skeleton.bones[sigrid.skeleton.id("index_03_r")].world;
@@ -81,7 +81,7 @@ fn finger_glides_to_the_nose() {
     for step in 0..180 {
         let spot = Vec2::new(-0.40 * (1.0 - step as f32 / 150.0).max(0.0), 0.040);
         gestures.follow(&[None, Some(pointing(spot))], Some(EYES), None, LENS, STEP);
-        sigrid.update(STEP, &Pose { reaches: gestures.update(STEP), ..Pose::default() });
+        sigrid.update(STEP, &Pose { reaches: gestures.update([Hold::default(); 2], STEP), ..Pose::default() });
         let bone = &sigrid.skeleton.bones[sigrid.skeleton.id("index_03_r")].world;
         let eyes = sigrid.head().transform_point3((Vec3::from_slice(&asset.eyes[0]) + Vec3::from_slice(&asset.eyes[1])) / 2.0);
         let off = ((bone.w_axis + bone.y_axis.normalize() * 0.018).truncate() - eyes).truncate().distance(spot * Vec2::new(1.0, -1.0));

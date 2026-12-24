@@ -1,4 +1,4 @@
-use crate::{arms::{Arms, Reach}, asset::Asset, cape::Cape, contact::{Arm, FAR, Hull, Veil, region}, loot::Loot, motion::Stance, physics::{Chain, Strand, Wind}, skeleton::Skeleton};
+use crate::{arms::{Arms, LACED, Reach}, asset::Asset, cape::Cape, contact::{Arm, FAR, Hull, Veil, region}, flesh::Flesh, helm::HELMS, loot::{Loot, Piece}, motion::Stance, physics::{Chain, Strand, Wind}, skeleton::Skeleton};
 use anyhow::Result;
 use glam::{Mat3, Mat4, Quat, Vec3};
 
@@ -6,6 +6,10 @@ const SOLE: f32 = 0.012;
 const SINK: f32 = 0.070;
 const TIP: f32 = 9.0;
 const TRUNK: f32 = 0.22;
+
+const NEARBY: f32 = 0.45;
+const SPLITS: [[f32; 2]; 3] = [[-0.5, 0.5], [-1.0, 0.0], [0.0, 1.0]];
+const SLACK: f32 = 0.001;
 
 fn margin(near: u16) -> f32 {
     match near {
@@ -34,7 +38,10 @@ pub struct Sigrid {
     pub lift: f32,
     pub clear: bool,
     pub stance: Stance,
+    flesh: Flesh,
     hull: Hull,
+    helms: [Piece; HELMS.len()],
+    crowned: Option<usize>,
     limbs: Vec<usize>,
     reach: Arms,
     eyes: Vec3,
@@ -49,6 +56,7 @@ impl Sigrid {
     pub fn new(asset: &Asset) -> Result<Self> {
         let skeleton = Skeleton::new(asset);
         let hull = Hull::new(asset, &skeleton)?;
+        let loot = Loot::load(&asset.folder.join("mask"))?;
         let lock = Strand { pull: [20.0, 11.0], air: 0.8, margin: 0.012, reach: 0.11, lay: 0.0 };
         Ok(Self {
             stance: Stance::new(asset, &skeleton)?,
@@ -56,10 +64,10 @@ impl Sigrid {
             wind: Wind { base: Vec3::new(0.7, 0.0, -0.35), gust: 0.4, time: 0.0 },
             lift: 0.0,
             clear: true,
-            reach: Arms::new(&hull, &skeleton, Loot::load(&asset.folder.join("mask"))?.grasp()),
+            reach: Arms::new(&hull, &skeleton, loot.grasp()),
             eyes: (Vec3::from_slice(&asset.eyes[0]) + Vec3::from_slice(&asset.eyes[1])) / 2.0,
             limbs: hull.probes(region::ARM[0] | region::ARM[1] | region::HAND[0] | region::HAND[1]),
-            arms: [Arm::new(&hull, &skeleton, 1, &[region::CORE]), Arm::new(&hull, &skeleton, 0, &[region::CORE, region::ARM[1] | region::HAND[1]])],
+            arms: [Arm::new(&hull, &skeleton, 1, &[region::CORE, region::HELM]), Arm::new(&hull, &skeleton, 0, &[region::CORE, region::HELM, region::ARM[1]])],
             chains: [
                 Chain::new(&skeleton, &hull, "braid", 10, &Strand { pull: [22.0, 8.0], air: 0.55, margin: 0.025, reach: 0.26, lay: 1.0 }),
                 Chain::new(&skeleton, &hull, "lockl", 5, &lock),
@@ -68,7 +76,10 @@ impl Sigrid {
             veil: Veil::new(&hull, 4),
             spine: ["spine_03", "neck_01", "head"].map(|n| skeleton.id(n)),
             hips: skeleton.id("pelvis"),
+            flesh: Flesh::new(asset)?,
             hull,
+            helms: HELMS.map(|name| loot.pieces()[name].clone()),
+            crowned: None,
             skeleton,
         })
     }
@@ -102,7 +113,7 @@ impl Sigrid {
         skeleton.refresh(0);
     }
 
-    fn untangle(&mut self, dt: f32) -> bool {
+    fn untangle(&mut self, dt: f32, laced: bool) -> bool {
         self.hull.update(&self.skeleton);
         let mut clear = true;
         for arm in &mut self.arms {
@@ -110,14 +121,46 @@ impl Sigrid {
             self.hull.sort();
         }
         if !clear {
-            clear = true;
-            for arm in &mut self.arms {
-                clear &= arm.hold(&mut self.hull, &mut self.skeleton, margin);
-                self.hull.sort();
-            }
+            clear = self.hold();
         }
+        clear &= self.meet(laced);
         self.arms.iter_mut().for_each(|arm| arm.keep(&self.skeleton));
         self.hull.follow(&self.skeleton, &self.limbs);
+        clear
+    }
+
+    fn meet(&mut self, laced: bool) -> bool {
+        let [right, left] = self.arms.each_ref().map(|arm| self.skeleton.point(arm.bones[2]));
+        let (off, way) = ((left - right).length(), (left - right).normalize());
+        let overlap = if laced || off > NEARBY { 0.0 } else { self.flesh.overlap(&self.skeleton, way) };
+        let strays = self.arms.each_ref().map(|arm| arm.stray(&self.skeleton));
+        let most = if strays[0].length() > strays[1].length() { strays[0] } else { strays[1] };
+        let ways: Vec<[Vec3; 2]> = match laced {
+            true => vec![strays.map(|stray| most - stray)],
+            false if overlap == 0.0 => return true,
+            false => SPLITS.map(|split| split.map(|share| way * overlap * share)).to_vec(),
+        };
+        let turns = |skeleton: &Skeleton| skeleton.bones.iter().map(|bone| bone.turn).collect::<Vec<_>>();
+        let before = turns(&self.skeleton);
+        for by in ways {
+            self.arms.iter().zip(by).for_each(|(arm, by)| arm.nudge(&mut self.skeleton, by));
+            self.hull.follow(&self.skeleton, &self.limbs);
+            let apart = if laced { self.flesh.apart(&self.skeleton) } else { self.flesh.overlap(&self.skeleton, way) < SLACK };
+            if apart && self.arms.iter().all(|arm| arm.clear(&mut self.hull, margin)) {
+                return true;
+            }
+            self.skeleton.bones.iter_mut().zip(&before).for_each(|(bone, &turn)| bone.turn = turn);
+            self.skeleton.refresh(0);
+        }
+        self.hold()
+    }
+
+    fn hold(&mut self) -> bool {
+        let mut clear = true;
+        for arm in &mut self.arms {
+            clear &= arm.hold(&mut self.hull, &mut self.skeleton, margin);
+            self.hull.sort();
+        }
         clear
     }
 
@@ -133,7 +176,7 @@ impl Sigrid {
         }
         let eyes = self.head().transform_point3(self.eyes);
         self.reach.reach(&mut self.skeleton, eyes, Quat::from_rotation_y(pose.scene), &pose.reaches);
-        self.clear = self.untangle(dt);
+        self.clear = self.untangle(dt, pose.reaches[0].lace > LACED);
         for chain in &mut self.chains {
             chain.update(dt, &self.hull, &mut self.skeleton, &self.wind);
         }
@@ -152,12 +195,11 @@ impl Sigrid {
 
     pub fn closest(&self) -> [f32; 3] {
         let hull = &self.hull;
-        let touches = |probes: u16, rivals: u16| hull.probes(probes).into_iter().map(move |i| hull.touch(hull.points[i], rivals));
-        let [head, trunk] = touches(region::HAND[0] | region::HAND[1], region::CORE).fold([FAR; 2], |[head, trunk], touch| match hull.region.get(touch.near) {
-            Some(&region::HEAD) => [head.min(touch.gap), trunk],
+        let [head, trunk] = hull.probes(region::HAND[0] | region::HAND[1]).into_iter().map(|i| hull.touch(hull.points[i], region::CORE | region::HELM)).fold([FAR; 2], |[head, trunk], touch| match hull.region.get(touch.near) {
+            Some(&(region::HEAD | region::HELM)) => [head.min(touch.gap), trunk],
             _ => [head, trunk.min(touch.gap)],
         });
-        [head, trunk, touches(region::HAND[0], region::ARM[1] | region::HAND[1]).map(|touch| touch.gap).fold(FAR, f32::min)]
+        [head, trunk, self.flesh.between(&self.skeleton)]
     }
 
     pub fn held(&self, side: usize, piece: usize) -> Mat4 {
@@ -170,6 +212,14 @@ impl Sigrid {
 
     pub fn fingers(&self, reaches: &[Reach; 2]) -> [f32; 2] {
         self.reach.tightest(&self.skeleton, reaches)
+    }
+
+    pub fn crown(&mut self, helm: Option<usize>) {
+        if self.crowned != helm {
+            let (points, aims) = helm.map_or((&[][..], &[][..]), |helm| (&self.helms[helm].feel[..], &self.helms[helm].aim[..]));
+            self.hull.crown(self.spine[2], points, aims);
+            self.crowned = helm;
+        }
     }
 
     pub fn head(&self) -> Mat4 {

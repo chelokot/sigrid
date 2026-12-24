@@ -1,4 +1,4 @@
-use crate::{asset::Asset, take::{Recorder, signs}, double::Double, face::{Anatomy, Person}, net::{Engine, Image}, screen, stage::{HIGH, Look, Stage, WIDE, gust}, watch::{Sight, Watch}};
+use crate::{asset::Asset, take::{Recorder, signs}, double::Double, face::{Anatomy, Person}, helm::HELMS, net::{Engine, Image}, screen, stage::{HIGH, Look, Stage, WIDE, gust}, watch::{Sight, Watch}};
 use anyhow::Result;
 use std::{path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, atomic::{AtomicU32, Ordering}, mpsc::{Receiver, RecvTimeoutError, SyncSender, channel, sync_channel}}, thread, time::{Duration, Instant}};
 use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
@@ -6,6 +6,7 @@ use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 const LATE: Duration = Duration::from_millis(80);
 const GAP: Duration = Duration::from_millis(70);
 const LONGEST: f32 = 0.1;
+const HELM: &str = "helm.txt";
 
 pub type Source = Box<dyn FnMut(&mut Vec<u8>) -> Result<bool> + Send>;
 
@@ -14,6 +15,7 @@ pub enum Order {
     Green,
     Calm,
     Study,
+    Helm(Option<usize>),
     Quit,
 }
 
@@ -135,6 +137,10 @@ fn think(mut double: Double, profile: &Path, recorder: &Recorder, drawn: &Atomic
                 Order::Mood => mood += 1,
                 Order::Calm => double.puppet.calm(),
                 Order::Study => double.study(),
+                Order::Helm(choice) => {
+                    double.wardrobe.pick(choice);
+                    std::fs::write(profile.with_file_name(HELM), choice.map_or("", |helm| HELMS[helm]))?;
+                }
                 Order::Green | Order::Quit => {}
             }
         }
@@ -178,6 +184,9 @@ pub fn run(folder: &Path, profile: &PathBuf, fast: bool, source: Source, recorde
     let known = profile.exists();
     let person = if known { Person::load(&anatomy, profile)? } else { Person::stranger(&anatomy) };
     let mut double = Double::new(&asset, anatomy, person, &engine)?;
+    if let Ok(name) = std::fs::read_to_string(profile.with_file_name(HELM)) {
+        double.wardrobe.choice = HELMS.iter().position(|helm| *helm == name);
+    }
     let mut stage = Stage::new(screen::open()?, &asset, &assets.join("mask"))?;
     if !known {
         double.study();
@@ -225,7 +234,7 @@ pub fn run(folder: &Path, profile: &PathBuf, fast: bool, source: Source, recorde
             Some(Order::Quit) => break,
             Some(Order::Green) => stage.green = !stage.green,
             Some(wanted) => {
-                recorder.event(match wanted { Order::Mood => "клавиша: фон", Order::Calm => "клавиша: спокойное лицо", _ => "клавиша: выучить лицо" });
+                recorder.event(match wanted { Order::Mood => "клавиша: фон", Order::Calm => "клавиша: спокойное лицо", Order::Helm(_) => "клавиша: шлем", _ => "клавиша: выучить лицо" });
                 if let Order::Mood = wanted {
                     (stage.mood, stage.green) = ((stage.mood + 1) % stage.moods().count(), false);
                 }

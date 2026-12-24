@@ -10,6 +10,7 @@ pub mod region {
     pub const LEGS: u16 = 1 << 6 | 1 << 7;
     pub const BODY: u16 = 0xff;
     pub const CORE: u16 = TRUNK | HEAD | LEGS;
+    pub const HELM: u16 = 1 << 8;
 }
 
 const CELL: f32 = 0.034;
@@ -18,6 +19,7 @@ pub const FAR: f32 = 0.080;
 const REACH: f32 = 0.022;
 const SPARSE: f32 = 0.030;
 const NEAREST: f32 = 0.022;
+const CROWD: usize = 512;
 const NONE: u32 = u32::MAX;
 
 pub fn smoothstep(x: f32, low: f32, high: f32) -> f32 {
@@ -37,6 +39,7 @@ pub struct Hull {
     head: Vec<u32>,
     next: Vec<u32>,
     cell: Vec<u32>,
+    kinds: Vec<u16>,
     room: Vec<(Vec3, f32)>,
     matrices: Vec<Mat4>,
     used: Vec<usize>,
@@ -65,11 +68,36 @@ impl Hull {
         let mut hull = Self {
             points: rest.clone(), normals: aim.clone(), rest, aim, joint, weight,
             region: tags.chunks_exact(2).map(|t| 1 << t[0]).collect(), skip: tags.chunks_exact(2).map(|t| t[1]).collect(),
-            head: vec![NONE; SIDE.pow(3)], next: vec![NONE; count], cell: vec![NONE; count], room: vec![(Vec3::ZERO, 0.0); count],
+            head: vec![NONE; SIDE.pow(3)], next: vec![NONE; count], cell: vec![NONE; count], kinds: vec![0; SIDE.pow(3)], room: vec![(Vec3::ZERO, 0.0); count],
             matrices: vec![Mat4::IDENTITY; skeleton.bones.len()], used, centre: Vec3::Y, pelvis: skeleton.id("pelvis"),
         };
         hull.sort();
         Ok(hull)
+    }
+
+    pub fn crown(&mut self, bone: usize, points: &[Vec3], aims: &[Vec3]) {
+        let bare = self.region.iter().position(|&region| region == region::HELM).unwrap_or(self.rest.len());
+        let count = bare + points.len();
+        self.head.fill(NONE);
+        self.kinds.fill(0);
+        self.rest.truncate(bare);
+        self.rest.extend(points);
+        self.aim.truncate(bare);
+        self.aim.extend(aims);
+        self.points.resize(count, Vec3::ZERO);
+        self.normals.resize(count, Vec3::ZERO);
+        self.next.resize(count, NONE);
+        self.cell.fill(NONE);
+        self.cell.resize(count, NONE);
+        self.room.resize(count, (Vec3::ZERO, 0.0));
+        self.joint.truncate(bare);
+        self.joint.resize(count, [bone as u8, 0, 0, 0]);
+        self.weight.truncate(bare);
+        self.weight.resize(count, [1.0, 0.0, 0.0, 0.0]);
+        self.region.truncate(bare);
+        self.region.resize(count, region::HELM);
+        self.skip.truncate(bare);
+        self.skip.resize(count, u8::MAX);
     }
 
     pub fn probes(&self, mask: u16) -> Vec<usize> {
@@ -120,6 +148,7 @@ impl Hull {
         for &k in &self.cell {
             if k != NONE {
                 self.head[k as usize] = NONE;
+                self.kinds[k as usize] = 0;
             }
         }
         for i in 0..self.points.len() {
@@ -128,6 +157,7 @@ impl Hull {
             self.cell[i] = k as u32;
             self.next[i] = self.head[k];
             self.head[k] = i as u32;
+            self.kinds[k] |= self.region[i];
         }
     }
 
@@ -148,54 +178,49 @@ impl Hull {
         self.sort();
     }
 
-    fn around(&self, [x, y, z]: [usize; 3], mut visit: impl FnMut(usize)) {
+    pub fn distance(&self, at: Vec3, mask: u16) -> Touch {
+        let Some([x, y, z]) = self.cell(at) else { return NOTHING };
+        if [x, y, z].iter().any(|&c| !(2..SIDE - 2).contains(&c)) {
+            return NOTHING;
+        }
+        let mut around = Vec::with_capacity(CROWD);
+        let (mut best, mut near) = (FAR * FAR, usize::MAX);
         for u in x - 1..=x + 1 {
             for v in y - 1..=y + 1 {
-                for w in z - 1..=z + 1 {
-                    let mut i = self.head[(u * SIDE + v) * SIDE + w];
+                for k in (u * SIDE + v) * SIDE + z - 1..=(u * SIDE + v) * SIDE + z + 1 {
+                    if self.kinds[k] & mask == 0 {
+                        continue;
+                    }
+                    let mut i = self.head[k];
                     while i != NONE {
-                        visit(i as usize);
+                        if self.region[i as usize] & mask != 0 {
+                            let s = at.distance_squared(self.points[i as usize]);
+                            around.push((s, i));
+                            if s < best {
+                                (best, near) = (s, i as usize);
+                            }
+                        }
                         i = self.next[i as usize];
                     }
                 }
             }
         }
-    }
-
-    pub fn distance(&self, at: Vec3, mask: u16) -> Touch {
-        let Some(cell) = self.cell(at) else { return NOTHING };
-        if cell.iter().any(|&c| !(2..SIDE - 2).contains(&c)) {
-            return NOTHING;
-        }
-        let (mut best, mut near) = (FAR * FAR, usize::MAX);
-        self.around(cell, |i| {
-            if self.region[i] & mask != 0 {
-                let s = at.distance_squared(self.points[i]);
-                if s < best {
-                    (best, near) = (s, i);
-                }
-            }
-        });
         if near == usize::MAX {
             return NOTHING;
         }
         let (r, aim) = (best.sqrt(), self.normals[near]);
         let reach = r + REACH;
         let (mut sum, mut f, mut normal) = (0.0, 0.0, Vec3::ZERO);
-        self.around(cell, |i| {
-            let way = self.normals[i];
-            if self.region[i] & mask == 0 || way.dot(aim) < 0.35 {
-                return;
-            }
-            let d = at - self.points[i];
-            let s = d.length();
-            if s <= reach {
+        for (s, i) in around {
+            let s: f32 = s.sqrt();
+            let way = self.normals[i as usize];
+            if s <= reach && way.dot(aim) >= 0.35 {
                 let g = (1.0 - s / reach).powi(2);
                 sum += g;
-                f += g * d.dot(way);
+                f += g * (at - self.points[i as usize]).dot(way);
                 normal += g * way;
             }
-        });
+        }
         if sum < 1e-9 {
             return Touch { gap: (at - self.points[near]).dot(aim).max(-r), normal: aim, near };
         }
@@ -257,7 +282,7 @@ pub fn hinge(skeleton: &Skeleton, [upper, lower, end]: [usize; 3]) -> Vec3 {
     skeleton.bones[upper].inverse.transform_vector3((mid - root).cross(tip - mid).normalize()).normalize()
 }
 
-pub fn fold(skeleton: &mut Skeleton, [upper, lower, end]: [usize; 3], hinge: Vec3, goal: Vec3) {
+fn fold(skeleton: &mut Skeleton, [upper, lower, end]: [usize; 3], hinge: Vec3, goal: Vec3) {
     let keep = skeleton.facing(end);
     let [root, mid, tip] = [upper, lower, end].map(|b| skeleton.point(b));
     let (u, l, held) = (root.distance(mid), mid.distance(tip), root.distance(tip));
@@ -420,6 +445,19 @@ impl Arm {
                 at.distance(here) < stride * 2.0 + LEEWAY && at.distance(there) <= here.distance(there) + 1e-4
             }
         })
+    }
+
+    pub fn stray(&self, skeleton: &Skeleton) -> Vec3 {
+        skeleton.point(self.bones[2]) - self.goal
+    }
+
+    pub fn nudge(&self, skeleton: &mut Skeleton, by: Vec3) {
+        fold(skeleton, self.bones, self.hinge, skeleton.point(self.bones[2]) + by);
+    }
+
+    pub fn clear(&self, hull: &mut Hull, margin: fn(u16) -> f32) -> bool {
+        hull.renew();
+        hull.fits(&self.probes, self.rivals, margin)
     }
 
     pub fn relax(&mut self, skeleton: &Skeleton) {

@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use sigrid::{asset::Asset, camera::{Virtual, Webcam}, keys::Keys, show::{Order, Report, run}, stage::{HIGH, WIDE}, take::Recorder, verdict::Signs};
 use std::{io::Write, path::PathBuf, time::{Duration, Instant}};
 
-const HELP: &str = "B фон · G зелёный · C запомнить спокойное лицо · L выучить лицо заново · Q выход";
+const HELP: &str = "B фон · G зелёный · C запомнить спокойное лицо · L выучить лицо заново · Q выход\nшлем надевается вместе с наушниками или клавишей: 1 берсерк · 2 валькирия · 3 Хугин и Мунин · 4 вендель · 0 без шлема";
 
 fn stamp() -> String {
     let mut now: libc::tm = unsafe { std::mem::zeroed() };
@@ -39,6 +39,8 @@ fn main() -> Result<()> {
             b'g' => Some(Order::Green),
             b'c' => Some(Order::Calm),
             b'l' => Some(Order::Study),
+            b'0' => Some(Order::Helm(None)),
+            key @ b'1'..=b'4' => Some(Order::Helm(Some(usize::from(key - b'1')))),
             b'q' | 3 => Some(Order::Quit),
             _ => None,
         }

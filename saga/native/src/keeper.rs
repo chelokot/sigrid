@@ -7,6 +7,14 @@ const TAKE: f32 = 0.45;
 const KEEP: f32 = 1.6;
 const NEAR: f32 = 0.10;
 const SMALL: f32 = 0.22;
+const CRUMB: f32 = 0.05;
+const MORSEL: usize = 2;
+const TIPS: f32 = 0.08;
+const GRASPED: f32 = 0.2;
+const FADING: [f32; 2] = [2.6, 1.2];
+const PLAIN: f32 = 0.42;
+const MEMORY: f32 = 1.5;
+const MISTAKEN: f32 = 1.8;
 const STILL: f32 = 2.0;
 const SAME: f32 = 0.6;
 const ALIVE: f32 = 0.8;
@@ -29,10 +37,11 @@ struct Fixture {
 
 #[derive(Default)]
 struct Palm {
+    votes: [f32; THINGS.len()],
     piece: usize,
     proof: f32,
-    idle: f32,
-    away: Vec2,
+    last: Option<Thing>,
+    small: bool,
     share: f32,
     near: f32,
     sip: f32,
@@ -43,19 +52,24 @@ struct Palm {
 #[derive(Default)]
 pub struct Keeper {
     since: f32,
+    face: f32,
+    lips: Vec2,
     palms: [Palm; 2],
     fixtures: Vec<Fixture>,
 }
 
-fn piece(kind: Kind) -> Option<usize> {
-    match kind {
+fn piece(thing: &Thing, face: f32) -> Option<usize> {
+    let large = thing.size.max_element() / face;
+    match thing.kind {
+        Kind::Cup | Kind::Bottle if large < SMALL => None,
+        Kind::Headphones => None,
+        _ if large < CRUMB => None,
+        _ if large < SMALL => Some(MORSEL),
         Kind::Cup => Some(TANKARD),
         Kind::Bottle => Some(HORN),
-        Kind::Meat => Some(2),
+        Kind::Meat | Kind::Bread => Some(MORSEL),
         Kind::Fruit => Some(3),
-        Kind::Bread => Some(4),
-        Kind::Stick => Some(5),
-        Kind::Headphones => None,
+        Kind::Stick => Some(4),
     }
 }
 
@@ -75,51 +89,60 @@ impl Keeper {
 
     pub fn follow(&mut self, things: Option<&[Thing]>, hands: &[Option<Hand>; 2], marks: Option<&Marks>, dt: f32) {
         self.since += dt;
-        let Some(marks) = marks else { return };
-        let [low, high] = marks.span().map(|p| p.as_vec2());
-        let face = high.y - low.y;
-        let lips = marks.at[LIPS[0]].midpoint(marks.at[LIPS[1]]).as_vec2();
+        if let Some(marks) = marks {
+            let [low, high] = marks.span();
+            (self.face, self.lips) = ((high.y - low.y) as f32, marks.at[LIPS[0]].midpoint(marks.at[LIPS[1]]).as_vec2());
+        }
+        let (face, lips) = (self.face, self.lips);
+        if face == 0.0 {
+            return;
+        }
+        let tips = [0, 1].map(|side| hands[side].as_ref().map(|hand| hand.flat[4].midpoint(hand.flat[8])));
         let grips = [0, 1].map(|side| hands[side].as_ref().map(|hand| (hand.flat[5] + hand.flat[17] + hand.flat[8] + hand.flat[4]) / 4.0));
         if let Some(things) = things {
             let since = std::mem::take(&mut self.since).min(MOST);
             let known = |thing: &Thing| self.fixtures.iter().any(|fixture| fixture.age > STILL && fixture.thing.kind == thing.kind && fixture.thing.same(thing) > SAME);
-            let held = [0, 1].map(|side| {
+            let seen = [0, 1].map(|side| {
                 let palm = &self.palms[side];
-                let choice = things.iter().enumerate().filter(|(_, thing)| piece(thing.kind).is_some() && thing.size.max_element() > face * SMALL && !known(thing));
+                let choice = things.iter().enumerate().filter(|(_, thing)| piece(thing, face).is_some() && !known(thing) && (palm.share > 0.5 || thing.sure > PLAIN || thing.size.max_element() < face * SMALL));
                 let reached = choice.filter_map(|(k, thing)| {
-                    let far = match grips[side] {
+                    let small = thing.size.max_element() < face * SMALL;
+                    let far = match if small { tips[side] } else { grips[side] } {
+                        _ if palm.share > 0.5 && palm.last.as_ref().is_some_and(|last| last.same(thing) > GRASPED) => 0.0,
                         Some(grip) => thing.away(grip),
                         None if palm.share > 0.5 => thing.away(lips),
                         None => return None,
                     };
-                    let familiar = if piece(thing.kind) == Some(palm.piece) && palm.proof > 0.0 { 0.3 } else { 0.0 };
-                    (far < face * NEAR).then_some((k, thing.sure + familiar - far / face))
+                    (far < face * NEAR).then_some((k, piece(thing, face)?, thing.sure - far / face))
                 });
-                reached.max_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+                reached.collect::<Vec<_>>()
             });
-            for (side, choice) in held.iter().enumerate() {
-                let palm = &mut self.palms[side];
+            let held = seen.each_ref().map(|list| list.iter().max_by(|a, b| a.2.total_cmp(&b.2)).map(|&(k, ..)| k));
+            for ((palm, choice), list) in self.palms.iter_mut().zip(&held).zip(&seen) {
+                palm.votes.iter_mut().for_each(|vote| *vote *= (-since / MEMORY).exp());
+                list.iter().for_each(|&(k, piece, _)| palm.votes[piece] += things[k].sure * since);
                 let Some(thing) = choice.map(|k| &things[k]) else {
-                    palm.proof = (palm.proof - since * if grips[side].is_some() { 1.0 } else { 0.3 }).max(0.0);
+                    palm.proof = (palm.proof - since * FADING[usize::from(palm.small)]).max(0.0);
                     continue;
                 };
-                let wanted = piece(thing.kind).unwrap();
-                if wanted != palm.piece && palm.share > 0.1 {
-                    palm.proof -= since * 0.5;
-                    continue;
-                }
+                let wanted = (0..THINGS.len()).max_by(|&a, &b| palm.votes[a].total_cmp(&palm.votes[b])).unwrap();
                 if palm.share < 0.1 {
                     (palm.piece, palm.taken) = (wanted, 0);
+                } else if palm.votes[wanted] > palm.votes[palm.piece] * MISTAKEN {
+                    palm.proof = 0.0;
+                    continue;
                 }
                 palm.proof = (palm.proof + since * (0.5 + thing.sure)).min(KEEP);
-                palm.idle = 0.0;
-                palm.away = grips[side].map_or(palm.away, |grip| thing.centre - grip);
+                palm.last = Some(thing.clone());
+                palm.small = thing.size.max_element() < face * SMALL;
                 palm.near = thing.away(lips) / face;
             }
             self.furnish(things, &held, since);
         }
-        for palm in &mut self.palms {
-            palm.idle += dt;
+        for (palm, tip) in self.palms.iter_mut().zip(tips) {
+            if let (true, Some(tip)) = (palm.small, tip) {
+                palm.near = (tip.distance(lips) / face - TIPS).max(0.0);
+            }
             let up = palm.proof > if palm.share > 0.5 { 0.0 } else { TAKE };
             palm.share += (f32::from(u8::from(up)) - palm.share) * (1.0 - (-RISE * dt).exp());
             let sip = if up { smoothstep(-palm.near, -SIPPING[0], -SIPPING[1]) } else { 0.0 };
