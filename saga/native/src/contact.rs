@@ -16,6 +16,7 @@ const CELL: f32 = 0.034;
 const SIDE: usize = 96;
 pub const FAR: f32 = 0.080;
 const REACH: f32 = 0.022;
+const NEAREST: f32 = 0.022;
 const NONE: u32 = u32::MAX;
 
 pub fn smoothstep(x: f32, low: f32, high: f32) -> f32 {
@@ -35,6 +36,7 @@ pub struct Hull {
     head: Vec<u32>,
     next: Vec<u32>,
     cell: Vec<u32>,
+    room: Vec<(Vec3, f32)>,
     matrices: Vec<Mat4>,
     used: Vec<usize>,
     centre: Vec3,
@@ -62,7 +64,7 @@ impl Hull {
         let mut hull = Self {
             points: rest.clone(), normals: aim.clone(), rest, aim, joint, weight,
             region: tags.chunks_exact(2).map(|t| 1 << t[0]).collect(), skip: tags.chunks_exact(2).map(|t| t[1]).collect(),
-            head: vec![NONE; SIDE.pow(3)], next: vec![NONE; count], cell: vec![NONE; count],
+            head: vec![NONE; SIDE.pow(3)], next: vec![NONE; count], cell: vec![NONE; count], room: vec![(Vec3::ZERO, 0.0); count],
             matrices: vec![Mat4::IDENTITY; skeleton.bones.len()], used, centre: Vec3::Y, pelvis: skeleton.id("pelvis"),
         };
         hull.sort();
@@ -71,6 +73,23 @@ impl Hull {
 
     pub fn probes(&self, mask: u16) -> Vec<usize> {
         (0..self.rest.len()).filter(|&i| self.region[i] & mask != 0).collect()
+    }
+
+    fn around_bone<'a>(&'a self, skeleton: &'a Skeleton, bone: usize) -> impl Iterator<Item = (f32, f32)> + 'a {
+        let rest = &skeleton.bones[bone].rest;
+        let (from, along) = (rest.w_axis.truncate(), rest.y_axis.truncate().normalize());
+        let owned = move |i: &usize| self.joint[*i].iter().zip(&self.weight[*i]).any(|(&j, &w)| j as usize == bone && w > 0.6);
+        (0..self.rest.len()).filter(owned).map(move |i| { let off = self.rest[i] - from; let far = off.dot(along); (far, (off - along * far).length()) })
+    }
+
+    pub fn girth(&self, skeleton: &Skeleton, bone: usize) -> f32 {
+        let mut list: Vec<f32> = self.around_bone(skeleton, bone).map(|(_, r)| r).collect();
+        let middle = list.len() / 2;
+        *list.select_nth_unstable_by(middle, f32::total_cmp).1
+    }
+
+    pub fn reach(&self, skeleton: &Skeleton, bone: usize) -> f32 {
+        self.around_bone(skeleton, bone).map(|(far, _)| far).fold(0.0, f32::max)
     }
 
     pub fn refresh(&mut self, skeleton: &Skeleton) {
@@ -182,13 +201,33 @@ impl Hull {
         Touch { gap: (f / sum).max(-r), normal: normal.normalize_or_zero(), near }
     }
 
-    pub fn deepest(&mut self, probes: &[usize], mask: u16, margin: f32, aside: Vec3) -> Option<Vec3> {
+    fn renew(&mut self) {
+        self.room.fill((Vec3::ZERO, 0.0));
+    }
+
+    fn intrusion(&mut self, i: usize, mask: u16, margin: fn(u16) -> f32) -> Option<(f32, Touch)> {
+        self.place(i);
+        let (at, (from, room)) = (self.points[i], self.room[i]);
+        if from.distance(at) < room {
+            return None;
+        }
+        let touch = self.distance(at, mask);
+        let (margin, far) = self.region.get(touch.near).map_or((0.0, CELL), |&near| (margin(near), self.points[touch.near].distance(at).min(CELL)));
+        let depth = margin - touch.gap;
+        self.room[i] = (at, if depth < 0.0 { far - NEAREST } else { 0.0 });
+        (depth > 0.0).then_some((depth, touch))
+    }
+
+    fn fits(&mut self, probes: &[usize], mask: u16, margin: fn(u16) -> f32) -> bool {
+        probes.iter().all(|&i| self.intrusion(i, mask, margin).is_none())
+    }
+
+    pub fn deepest(&mut self, probes: &[usize], mask: u16, margin: fn(u16) -> f32, aside: Vec3) -> Option<Vec3> {
         let (mut worst, mut push) = (0.0, None);
         for &i in probes {
-            self.place(i);
-            let touch = self.distance(self.points[i], mask);
-            if margin - touch.gap > worst {
-                worst = margin - touch.gap;
+            let Some((depth, touch)) = self.intrusion(i, mask, margin) else { continue };
+            if depth > worst {
+                worst = depth;
                 let share = 1.4 * smoothstep(touch.normal.dot(aside), 0.05, 0.55);
                 let way = (touch.normal + aside * share).normalize_or_zero();
                 push = Some(way * worst / way.dot(touch.normal).max(0.4));
@@ -230,12 +269,28 @@ pub struct Arm {
     offset: Vec3,
     aside: Vec3,
     goal: Vec3,
+    aim: Vec3,
+    stuck: f32,
+    pub touch: f32,
     limb: Vec<usize>,
     clear: Vec<Quat>,
+    calm: Vec<Quat>,
 }
 
 const PATIENCE: usize = 9;
 const WAY: f32 = 0.25;
+const EASE: f32 = 5.0;
+const HALVES: usize = 4;
+const RETREAT: usize = 16;
+const BRISK: f32 = 1.1;
+const DRIFT: f32 = 0.5;
+const LEEWAY: f32 = 0.02;
+const WAIT: f32 = 0.2;
+
+struct Stand {
+    wrist: Vec3,
+    poses: [Quat; 3],
+}
 
 impl Arm {
     pub fn new(hull: &Hull, skeleton: &Skeleton, side: usize, rivals: u16) -> Self {
@@ -244,50 +299,126 @@ impl Arm {
         let [from, to] = [bones[0], bones[1]].map(|b| skeleton.bones[b].rest.w_axis.truncate());
         let along = (to - from).normalize();
         let probes = hull.probes(region::HAND[side] | region::ARM[side]).into_iter().filter(|&i| (hull.rest[i] - to).dot(along) > -0.05).collect();
-        Self { bones, hinge: hinge(skeleton, bones), probes, rivals, offset: Vec3::ZERO, aside: Vec3::X * [1.0, -1.0][side], goal: Vec3::ZERO, limb: skeleton.bones[bones[0]].below.clone(), clear: vec![] }
+        Self { bones, hinge: hinge(skeleton, bones), probes, rivals, offset: Vec3::ZERO, aside: Vec3::X * [1.0, -1.0][side], goal: Vec3::ZERO, aim: Vec3::ZERO, stuck: 0.0, touch: 0.0, limb: skeleton.bones[bones[0]].below.clone(), clear: vec![], calm: vec![] }
     }
 
     pub fn reset(&mut self) {
         self.offset = Vec3::ZERO;
     }
 
-    fn part(&self, hull: &mut Hull, skeleton: &mut Skeleton, mut turned: Vec3, margin: f32) -> Option<Vec3> {
-        let aside = Quat::from_rotation_y(skeleton.heading) * self.aside;
-        let wrist = skeleton.point(self.bones[2]);
-        let poses = self.bones.map(|b| skeleton.bones[b].turn);
+    fn stand(&self, skeleton: &Skeleton) -> Stand {
+        Stand { wrist: skeleton.point(self.bones[2]), poses: self.bones.map(|b| skeleton.bones[b].turn) }
+    }
+
+    fn shift(&self, hull: &mut Hull, skeleton: &mut Skeleton, stand: &Stand, turned: Vec3) {
+        for (&bone, &pose) in self.bones.iter().zip(&stand.poses) {
+            skeleton.bones[bone].turn = pose;
+        }
+        skeleton.refresh(self.bones[0]);
+        if turned.length_squared() > 1e-9 {
+            fold(skeleton, self.bones, self.hinge, stand.wrist + turned);
+        }
+        hull.refresh(skeleton);
+    }
+
+    fn fits(&self, hull: &mut Hull, skeleton: &mut Skeleton, stand: &Stand, turned: Vec3, margin: fn(u16) -> f32) -> bool {
+        self.shift(hull, skeleton, stand, turned);
+        hull.fits(&self.probes, self.rivals, margin)
+    }
+
+    fn push(&self, hull: &mut Hull, skeleton: &mut Skeleton, stand: &Stand, turned: Vec3, margin: fn(u16) -> f32) -> Option<Vec3> {
+        self.shift(hull, skeleton, stand, turned);
+        hull.deepest(&self.probes, self.rivals, margin, Quat::from_rotation_y(skeleton.heading) * self.aside * (1.0 - self.touch))
+    }
+
+    fn part(&self, hull: &mut Hull, skeleton: &mut Skeleton, mut turned: Vec3, margin: fn(u16) -> f32) -> Option<Vec3> {
+        let stand = self.stand(skeleton);
         for _ in 0..PATIENCE {
-            if turned.length_squared() > 1e-9 {
-                for (b, pose) in self.bones.iter().zip(poses) {
-                    skeleton.bones[*b].turn = pose;
-                }
-                skeleton.refresh(self.bones[0]);
-                fold(skeleton, self.bones, self.hinge, wrist + turned);
-            }
-            hull.refresh(skeleton);
-            let Some(push) = hull.deepest(&self.probes, self.rivals, margin, aside) else { return Some(turned) };
+            let Some(push) = self.push(hull, skeleton, &stand, turned, margin) else { return Some(turned) };
             turned = (turned + push).clamp_length_max(WAY);
         }
         None
     }
 
-    pub fn free(&mut self, hull: &mut Hull, skeleton: &mut Skeleton, dt: f32, margin: f32) -> bool {
-        let turn = Quat::from_rotation_y(skeleton.heading);
-        self.goal = skeleton.point(self.bones[2]);
-        match self.part(hull, skeleton, turn * (self.offset * (-dt * 7.0).exp()), margin) {
-            Some(turned) => {
-                self.offset = turn.inverse() * turned;
-                true
-            }
-            None => self.hold(hull, skeleton, margin),
+    fn ease(&self, hull: &mut Hull, skeleton: &mut Skeleton, last: Vec3, dt: f32, margin: fn(u16) -> f32) -> Option<Vec3> {
+        let stand = self.stand(skeleton);
+        let (mut least, mut most) = ((-dt * EASE).exp(), 1.0);
+        if self.fits(hull, skeleton, &stand, last * least, margin) {
+            return Some(last * least);
         }
+        if self.fits(hull, skeleton, &stand, last, margin) {
+            for _ in 0..HALVES {
+                let middle = (least + most) / 2.0;
+                if self.fits(hull, skeleton, &stand, last * middle, margin) { most = middle } else { least = middle }
+            }
+            self.shift(hull, skeleton, &stand, last * most);
+            return Some(last * most);
+        }
+        self.shift(hull, skeleton, &stand, Vec3::ZERO);
+        self.part(hull, skeleton, last, margin)
     }
 
-    pub fn hold(&mut self, hull: &mut Hull, skeleton: &mut Skeleton, margin: f32) -> bool {
-        for (&bone, &turn) in self.limb.iter().zip(&self.clear) {
-            skeleton.bones[bone].turn = turn;
+    pub fn free(&mut self, hull: &mut Hull, skeleton: &mut Skeleton, dt: f32, margin: fn(u16) -> f32) -> bool {
+        let turn = Quat::from_rotation_y(skeleton.heading);
+        self.goal = skeleton.point(self.bones[2]);
+        let aim = turn.inverse() * (self.goal - skeleton.point(self.bones[0]));
+        let stride = aim.distance(self.aim) * BRISK + DRIFT * dt;
+        self.aim = aim;
+        hull.renew();
+        let solved = self.ease(hull, skeleton, turn * self.offset, dt, margin);
+        if let Some(turned) = solved {
+            self.offset = turn.inverse() * turned;
+        }
+        if self.clear.is_empty() {
+            return solved.is_some();
+        }
+        let found: Vec<Quat> = self.limb.iter().map(|&b| skeleton.bones[b].turn).collect();
+        if self.glide(hull, skeleton, &found, stride, margin) {
+            self.stuck = 0.0;
+            return true;
+        }
+        self.stuck += dt;
+        self.stuck > WAIT && self.glide(hull, skeleton, &self.lowered(), stride, margin) || self.hold(hull, skeleton, margin)
+    }
+
+    fn wear(&self, skeleton: &mut Skeleton, from: &[Quat], to: &[Quat], share: f32) {
+        for ((&bone, from), &to) in self.limb.iter().zip(from).zip(to) {
+            skeleton.bones[bone].turn = if self.bones.contains(&bone) { from.slerp(to, share) } else { to };
         }
         skeleton.refresh(self.bones[0]);
-        let clear = self.part(hull, skeleton, Vec3::ZERO, margin).is_some();
+    }
+
+    fn lowered(&self) -> Vec<Quat> {
+        self.limb.iter().zip(self.clear.iter().zip(&self.calm)).map(|(bone, (&clear, &calm))| if self.bones.contains(bone) { calm } else { clear }).collect()
+    }
+
+    fn glide(&self, hull: &mut Hull, skeleton: &mut Skeleton, goal: &[Quat], stride: f32, margin: fn(u16) -> f32) -> bool {
+        self.wear(skeleton, &self.clear, goal, 1.0);
+        let there = skeleton.point(self.bones[2]);
+        self.wear(skeleton, &self.clear, goal, 0.0);
+        let here = skeleton.point(self.bones[2]);
+        let share = (stride / here.distance(there).max(1e-6)).min(1.0);
+        [1.0, 0.5, 0.25].into_iter().any(|part| {
+            self.wear(skeleton, &self.clear, goal, share * part);
+            self.part(hull, skeleton, Vec3::ZERO, margin).is_some() && {
+                let at = skeleton.point(self.bones[2]);
+                at.distance(here) < stride * 2.0 + LEEWAY && at.distance(there) <= here.distance(there) + 1e-4
+            }
+        })
+    }
+
+    pub fn relax(&mut self, skeleton: &Skeleton) {
+        self.calm.clear();
+        self.calm.extend(self.limb.iter().map(|&b| skeleton.bones[b].turn));
+    }
+
+    pub fn hold(&mut self, hull: &mut Hull, skeleton: &mut Skeleton, margin: fn(u16) -> f32) -> bool {
+        let lowered = self.lowered();
+        hull.renew();
+        let clear = (0..=RETREAT).any(|step| {
+            self.wear(skeleton, &self.clear, &lowered, (step as f32 / RETREAT as f32).powi(2));
+            self.part(hull, skeleton, Vec3::ZERO, margin).is_some()
+        });
         let turned = (skeleton.point(self.bones[2]) - self.goal).clamp_length_max(WAY);
         self.offset = Quat::from_rotation_y(-skeleton.heading) * turned;
         clear

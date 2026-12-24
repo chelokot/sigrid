@@ -1,0 +1,174 @@
+use crate::{contact::{Hull, smoothstep}, hands::JOINTS, skeleton::Skeleton, steady::{Pace, Steady, Steady3}};
+use glam::{Mat3, Quat, Vec3};
+
+const NAMES: [&str; 4] = ["index", "middle", "ring", "pinky"];
+const CURL: Pace = Pace { calm: 1.6, haste: 1.3, still: 0.8 };
+const SPREAD: Pace = Pace { calm: 1.0, haste: 1.0, still: 0.5 };
+const THUMB: Pace = Pace { calm: 1.4, haste: 1.6, still: 0.5 };
+const BENDS: [[f32; 2]; 3] = [[-0.35, 1.45], [0.03, 1.75], [0.0, 1.05]];
+const SPREADS: [[f32; 2]; 4] = [[-0.12, 0.40], [-0.17, 0.14], [-0.28, 0.10], [-0.62, 0.05]];
+const BESIDE: [f32; 3] = [0.035, 0.035, 0.05];
+const OPEN: Vec3 = Vec3::new(0.80, 0.55, 0.12);
+const TOUCH: f32 = 0.0015;
+
+#[derive(Clone, Copy)]
+pub struct Grip {
+    bends: [[f32; 3]; 4],
+    spreads: [f32; 4],
+    thumb: [Vec3; 3],
+}
+
+impl Default for Grip {
+    fn default() -> Self {
+        Self { bends: [[0.2; 3]; 4], spreads: [0.0; 4], thumb: [Vec3::Y; 3] }
+    }
+}
+
+#[derive(Default)]
+pub struct Feel {
+    bends: [[Steady; 3]; 4],
+    spreads: [Steady; 4],
+    thumb: [Steady3; 3],
+}
+
+fn wrap(angle: f32) -> f32 {
+    (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+pub fn inward(side: usize) -> f32 {
+    [-1.0, 1.0][side]
+}
+
+impl Feel {
+    pub fn follow(&mut self, solid: &[Vec3; JOINTS], palm: Mat3, side: usize, trust: f32, dt: f32) -> Grip {
+        let way = |from: usize| palm.transpose() * (solid[from + 1] - solid[from]).normalize();
+        let mut grip = Grip::default();
+        for finger in 0..4 {
+            let ways = [0, 1, 2].map(|k| way(5 + finger * 4 + k));
+            let raw = ways[0].x.atan2(ways[0].y.hypot(ways[0].z));
+            let across = |v: Vec3| (inward(side) * v.z).atan2(v.y * raw.cos() + v.x * raw.sin());
+            let turns = ways.map(across);
+            let bends = [turns[0], wrap(turns[1] - turns[0]), wrap(turns[2] - turns[1])];
+            for k in 0..3 {
+                grip.bends[finger][k] = self.bends[finger][k].next(bends[k].clamp(BENDS[k][0], BENDS[k][1]), CURL.slow(trust), dt);
+            }
+            let spread = raw.clamp(SPREADS[finger][0], SPREADS[finger][1]) * (1.0 - smoothstep(turns[0], 0.7, 1.4));
+            grip.spreads[finger] = self.spreads[finger].next(spread, SPREAD.slow(trust), dt);
+        }
+        grip.spreads[0] = grip.spreads[0].max(grip.spreads[1] + BESIDE[0]);
+        grip.spreads[2] = grip.spreads[2].min(grip.spreads[1] - BESIDE[1]);
+        grip.spreads[3] = grip.spreads[3].min(grip.spreads[2] - BESIDE[2]);
+        grip.thumb = std::array::from_fn(|k| self.thumb[k].next(way(1 + k), THUMB.slow(trust), dt).normalize());
+        grip
+    }
+}
+
+pub struct Fingers {
+    hand: usize,
+    side: usize,
+    long: [[usize; 3]; 4],
+    thumb: [usize; 3],
+    home: [[Mat3; 3]; 4],
+    rest: [[Quat; 3]; 4],
+    tips: [f32; 5],
+    radii: [[f32; 3]; 5],
+}
+
+fn basis(along: Vec3, hinge: Vec3) -> Mat3 {
+    let hinge = hinge.reject_from_normalized(along).normalize();
+    Mat3::from_cols(along, hinge, along.cross(hinge))
+}
+
+fn plane(spread: f32, side: usize) -> [Vec3; 3] {
+    let (ahead, down) = (Vec3::new(spread.sin(), spread.cos(), 0.0), Vec3::Z * inward(side));
+    [ahead, down, ahead.cross(down)]
+}
+
+fn apart([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> f32 {
+    let (u, v, w) = (b - a, d - c, a - c);
+    let (uu, uv, vv, uw, vw) = (u.length_squared(), u.dot(v), v.length_squared(), u.dot(w), v.dot(w));
+    let det = uu * vv - uv * uv;
+    let mut s = if det > 1e-12 { ((uv * vw - vv * uw) / det).clamp(0.0, 1.0) } else { 0.0 };
+    let t = ((uv * s + vw) / vv).clamp(0.0, 1.0);
+    s = ((uv * t - uw) / uu).clamp(0.0, 1.0);
+    (w + u * s - v * t).length()
+}
+
+impl Fingers {
+    pub fn new(hull: &Hull, skeleton: &Skeleton, side: usize, palm: Mat3) -> Self {
+        let letter = ["l", "r"][side];
+        let id = |name: &str, k: usize| skeleton.id(&format!("{name}_0{k}_{letter}"));
+        let long = NAMES.map(|name| [1, 2, 3].map(|k| id(name, k)));
+        let thumb = [1, 2, 3].map(|k| id("thumb", k));
+        let rest = long.map(|bones| bones.map(|b| Quat::from_mat4(&skeleton.bones[b].rest)));
+        let home = long.map(|bones| {
+            let first = palm.transpose() * skeleton.bones[bones[0]].rest.y_axis.truncate().normalize();
+            let [_, _, hinge] = plane(first.x.atan2(first.y.hypot(first.z)), side);
+            bones.map(|b| basis(skeleton.bones[b].rest.y_axis.truncate().normalize(), palm * hinge))
+        });
+        let all = [thumb, long[0], long[1], long[2], long[3]];
+        let sizes = all.map(|bones| bones.map(|b| hull.girth(skeleton, b)));
+        let tips = all.map(|bones| hull.reach(skeleton, bones[2]));
+        Self { hand: skeleton.id(&format!("hand_{letter}")), side, long, thumb, home, rest, tips, radii: sizes }
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = usize> + '_ {
+        self.thumb.iter().chain(self.long.as_flattened()).copied()
+    }
+
+    fn parts(&self, skeleton: &Skeleton, finger: usize) -> [([Vec3; 2], f32); 3] {
+        let bones = if finger == 0 { self.thumb } else { self.long[finger - 1] };
+        let at = bones.map(|b| skeleton.point(b));
+        let tip = at[2] + skeleton.bones[bones[2]].world.y_axis.truncate().normalize() * (self.tips[finger] - self.radii[finger][2]).max(0.002);
+        [([at[0], at[1]], self.radii[finger][0]), ([at[1], at[2]], self.radii[finger][1]), ([at[2], tip], self.radii[finger][2])]
+    }
+
+    fn between(&self, skeleton: &Skeleton, a: usize, b: usize) -> f32 {
+        let (first, second) = (self.parts(skeleton, a), self.parts(skeleton, b));
+        let from = usize::from(a == 0);
+        first[from..].iter().flat_map(|&(s, r)| second.iter().map(move |&(t, q)| apart(s, t) - r - q)).fold(f32::MAX, f32::min)
+    }
+
+    pub fn tightest(&self, skeleton: &Skeleton) -> [f32; 2] {
+        let thumb = (1..5).map(|b| self.between(skeleton, 0, b)).fold(f32::MAX, f32::min);
+        let long = (1..5).flat_map(|a| (a + 1..5).map(move |b| (a, b))).map(|(a, b)| self.between(skeleton, a, b)).fold(f32::MAX, f32::min);
+        [thumb, long]
+    }
+
+    pub fn close(&self, skeleton: &mut Skeleton, world: Mat3, grip: &Grip) {
+        for (finger, bones) in self.long.iter().enumerate() {
+            let [ahead, down, hinge] = plane(grip.spreads[finger], self.side);
+            let mut turned = 0.0;
+            for (k, &bone) in bones.iter().enumerate() {
+                turned += grip.bends[finger][k];
+                let now = basis(ahead * turned.cos() + down * turned.sin(), hinge);
+                skeleton.aim(bone, Quat::from_mat3(&(world * now * self.home[finger][k].transpose())) * self.rest[finger][k]);
+            }
+        }
+        skeleton.refresh(self.hand);
+        let calm = self.thumb.map(|b| skeleton.bones[b].turn);
+        let open = OPEN * Vec3::new(1.0, 1.0, inward(self.side));
+        let pose = |skeleton: &mut Skeleton, away: f32| {
+            for (k, &bone) in self.thumb.iter().enumerate() {
+                skeleton.bones[bone].turn = calm[k];
+            }
+            skeleton.refresh(self.thumb[0]);
+            for (k, &bone) in self.thumb.iter().enumerate() {
+                let goal = grip.thumb[k].lerp(open, away).normalize();
+                let now = skeleton.bones[bone].world.y_axis.truncate().normalize();
+                skeleton.spin(bone, Quat::from_rotation_arc(now, world * goal));
+                skeleton.refresh(bone);
+            }
+            (1..5).map(|b| self.between(skeleton, 0, b)).fold(f32::MAX, f32::min) >= TOUCH
+        };
+        if pose(skeleton, 0.0) {
+            return;
+        }
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..6 {
+            let middle = (low + high) / 2.0;
+            if pose(skeleton, middle) { high = middle } else { low = middle }
+        }
+        pose(skeleton, high);
+    }
+}

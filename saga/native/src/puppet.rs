@@ -1,18 +1,19 @@
-use crate::{body::Body, contact::smoothstep, face::{Anatomy, MUSCLES, Marks, Person, Reader}, sigrid::Pose, steady::{Pace, Steady}};
+use crate::{body::Body, contact::smoothstep, face::{Anatomy, MUSCLES, Marks, Person, Reader}, sigrid::Pose, steady::{Pace, Spring, Steady, Steady3}};
+use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
 type Sides = [f32; 2];
 
 const TABLE: [(&str, &[(&str, f32)]); 26] = [
     ("brow_lowerer", &[("browDown", 1.35)]),
-    ("inner_brow_raiser", &[("browInner", 0.88)]),
-    ("outer_brow_raiser", &[("browOuter", 0.72)]),
+    ("inner_brow_raiser", &[("browInner", 1.55)]),
+    ("outer_brow_raiser", &[("browOuter", 1.15)]),
     ("cheek_raiser", &[("cheek", 0.69)]),
     ("lid_tightener", &[("squint", 0.60), ("cheek", 0.27)]),
     ("nose_wrinkler", &[("sneer", 0.69)]),
     ("lip_corner_puller", &[("smile", 0.94), ("dimple", 0.67), ("stretch", 0.20)]),
     ("dimpler", &[("dimple", 0.25), ("stretch", 0.48), ("smile", 0.12)]),
-    ("lip_corner_depressor", &[("frown", 1.19), ("lowerDown", 0.25)]),
+    ("lip_corner_depressor", &[("frown", 1.60), ("lowerDown", 0.25)]),
     ("lip_stretcher", &[("stretch", 0.79), ("frown", 0.34), ("lowerDown", 0.53), ("dimple", 0.10)]),
     ("upper_lip_raiser", &[("upperUp", 0.89), ("shrug", 0.25)]),
     ("lower_lip_depressor", &[("lowerDown", 0.89)]),
@@ -24,7 +25,7 @@ const TABLE: [(&str, &[(&str, f32)]); 26] = [
     ("lip_funneler_t", &[("funnel", 0.06), ("shrug", 0.84), ("pucker", 0.27)]),
     ("lip_suck_b", &[("roll", 0.42), ("press", 0.41)]),
     ("lip_suck_t", &[("rollUp", 0.40), ("press", 0.09)]),
-    ("chin_raiser_b", &[("chin", 0.69), ("frown", 0.37)]),
+    ("chin_raiser_b", &[("chin", 1.0), ("frown", 0.75)]),
     ("chin_raiser_t", &[("shrug", 0.87)]),
     ("jaw_drop", &[("jaw", 0.61), ("lowerDown", 0.08), ("funnel", 0.39), ("frown", 0.25)]),
     ("mouth_right", &[("shift", 1.14)]),
@@ -32,13 +33,14 @@ const TABLE: [(&str, &[(&str, f32)]); 26] = [
     ("lips_toward", &[("roll", 0.71), ("rollUp", 0.79)]),
 ];
 const GAINS: [(&str, f32); 16] = [("pucker", 1.45), ("funnel", 1.6), ("roll", 1.9), ("rollUp", 1.5), ("smileL", 1.5), ("smileR", 1.5), ("sneer", 1.9), ("cheek", 1.4), ("squint", 1.3), ("browOuterL", 1.2), ("browOuterR", 1.2), ("upperUp", 1.6), ("frown", 1.25), ("shift", 1.6), ("puff", 4.0), ("press", 1.5)];
-const GLANCE: f32 = 1.3;
+const GLANCE: f32 = 1.5;
+const LOUD: f32 = 1.55;
 const GAPS: [(&str, f32); 11] = [("jaw", 30.0), ("sneer", 7.2), ("funnel", 10.0), ("upperUp", 7.9), ("lowerDown", 6.0), ("shrug", 4.6), ("press", -2.3), ("pucker", -1.4), ("dimple", -2.0), ("roll", -1.35), ("chin", -6.8)];
 const PARTED: f32 = 0.5;
 const SEALED: f32 = -3.4;
 const CLOSING: f32 = 39.0;
 const SHUT: [f32; 2] = [0.10, 0.52];
-const WIDE: [f32; 2] = [1.35, 2.5];
+const WIDE: [f32; 2] = [1.18, 1.75];
 const WINK: [f32; 2] = [0.28, 0.60];
 const APART: [f32; 2] = [0.22, 0.42];
 const HAZE: [f32; 2] = [0.014, 0.022];
@@ -47,12 +49,18 @@ const FAINT: f32 = 0.008;
 const TURN: [f32; 3] = [48.0, 27.0, 24.0];
 const SLACK: f32 = 0.10;
 const NECK: f32 = 0.30;
-const FACE: Pace = Pace { calm: 5.0, haste: 9.0 };
-const LID: Pace = Pace { calm: 10.0, haste: 5.0 };
-const EYE: Pace = Pace { calm: 5.0, haste: 8.0 };
-const HEAD: Pace = Pace { calm: 2.4, haste: 0.25 };
-const LEAN: Pace = Pace { calm: 1.8, haste: 1.0 };
-const TRUNK: Pace = Pace { calm: 1.0, haste: 0.6 };
+const FACE: Pace = Pace { calm: 1.6, haste: 3.2, still: 0.5 };
+const LID: Pace = Pace { calm: 3.0, haste: 3.0, still: 0.8 };
+const EYE: Pace = Pace { calm: 1.2, haste: 5.0, still: 0.5 };
+const HEAD: Pace = Pace { calm: 1.1, haste: 0.10, still: 6.0 };
+const LEAN: Pace = Pace { calm: 0.9, haste: 1.2, still: 0.15 };
+const TRUNK: Pace = Pace { calm: 1.0, haste: 0.6, still: 0.2 };
+const ROOT: Pace = Pace { calm: 0.8, haste: 12.0, still: 0.04 };
+const DRIFT: f32 = 0.09;
+const STRIDE: f32 = 0.9;
+const LOW: Vec3 = Vec3::new(-0.55, -0.45, -0.90);
+const HIGH: Vec3 = Vec3::new(0.55, 0.40, 0.55);
+const FOG: [f32; 2] = [0.012, 0.028];
 const PATIENCE: f32 = 0.5;
 
 #[derive(Clone, Copy)]
@@ -69,19 +77,20 @@ pub struct Mime {
     pub scales: [f32; 2],
     pub pose: Pose,
     pub yaw: f32,
+    pub place: Vec3,
 }
 
 #[derive(Default)]
 struct Rest {
-    seen: Vec<[f32; 7]>,
+    seen: Vec<[f32; 8]>,
     age: f32,
-    calm: Option<[f32; 7]>,
+    calm: Option<[f32; 8]>,
 }
 
 const LEARN: f32 = 12.0;
 
 impl Rest {
-    fn learn(&mut self, now: [f32; 7], dt: f32) -> [f32; 7] {
+    fn learn(&mut self, now: [f32; 8], dt: f32) -> [f32; 8] {
         self.age += dt;
         if self.age < LEARN || self.calm.is_none() {
             self.seen.push(now);
@@ -113,6 +122,9 @@ pub struct Puppet {
     steady_gaze: [Steady; 2],
     steady_head: [Steady; 5],
     steady_yaw: Steady,
+    steady_place: Steady3,
+    place: Vec3,
+    spring: Spring,
     breath: f32,
     time: f32,
 }
@@ -176,6 +188,9 @@ impl Puppet {
             steady_gaze: Default::default(),
             steady_head: Default::default(),
             steady_yaw: Steady::default(),
+            steady_place: Steady3::default(),
+            place: Vec3::ZERO,
+            spring: Spring::default(),
             breath: 0.0,
             time: 0.0,
         }
@@ -211,9 +226,11 @@ impl Puppet {
         let ahead = turn.z_axis;
         let place = reader.eyes(person).unwrap();
         let sway = reader.sway();
-        let now = [sway.to_degrees(), (-ahead.y).asin().to_degrees() as f32, turn.x_axis.y.atan2(turn.y_axis.y).to_degrees() as f32, place.x as f32, place.z as f32, reader.gaze[0][0].midpoint(reader.gaze[1][0]) as f32, reader.gaze[0][1].midpoint(reader.gaze[1][1]) as f32];
+        let now = [sway.to_degrees(), (-ahead.y).asin().to_degrees() as f32, turn.x_axis.y.atan2(turn.y_axis.y).to_degrees() as f32, place.x as f32, place.z as f32, reader.gaze[0][0].midpoint(reader.gaze[1][0]) as f32, reader.gaze[0][1].midpoint(reader.gaze[1][1]) as f32, place.y as f32];
         let calm = self.rest.learn(now, dt);
-        let moved: [f32; 7] = std::array::from_fn(|i| now[i] - calm[i]);
+        let dim = 1.0 - 0.8 * smoothstep(marks.haze(), FOG[0], FOG[1]);
+        let slow = |pace: Pace| pace.slow(dim);
+        let moved: [f32; 8] = std::array::from_fn(|i| now[i] - calm[i]);
 
         let mut goal = vec![[0.0f32; 2]; self.goal.len()];
         for (muscle, links) in &self.links {
@@ -244,9 +261,9 @@ impl Puppet {
             goal[self.at.upper].iter_mut().for_each(|v| *v += (lack * 0.15 / 7.9).min(0.3));
         }
         for (shape, (goal, steady)) in goal.iter_mut().zip(&mut self.steady).enumerate() {
-            let most = if self.split[shape].is_some() || shape == self.at.jaw { 1.2 } else { 1.0 };
+            let most = if shape == self.at.jaw || shape == self.at.shift { 1.2 } else { LOUD };
             for side in 0..2 {
-                goal[side] = steady[side].next(goal[side].clamp(-most, most), FACE, dt);
+                goal[side] = steady[side].next(goal[side].clamp(-most, most), slow(FACE), dt);
             }
         }
         self.goal = goal;
@@ -260,17 +277,19 @@ impl Puppet {
             let (own, other) = (lids[side], lids[1 - side]);
             let wink = |mine: f32, theirs: f32| smoothstep(theirs - mine, WINK[0], WINK[1]) * (1.0 - smoothstep(mine, 0.45, 0.7));
             let lid = (1.0 - smoothstep(own, SHUT[0], SHUT[1])).max(wink(own, other)) * (1.0 - wink(other, own));
-            self.lids[side] = self.steady_lids[side].next(lid, LID, dt);
-            self.wide[side] = self.steady_wide[side].next(smoothstep(own, WIDE[0], WIDE[1]), LID, dt);
+            self.lids[side] = self.steady_lids[side].next(lid, slow(LID), dt);
+            self.wide[side] = self.steady_wide[side].next(smoothstep(own, WIDE[0], WIDE[1]), slow(LID), dt);
         }
         if self.lids[0].max(self.lids[1]) < 0.4 {
-            self.gaze = [self.steady_gaze[0].next((moved[5] * GLANCE).clamp(-0.6, 0.6), EYE, dt), self.steady_gaze[1].next((-moved[6] * GLANCE).clamp(-0.4, 0.35), EYE, dt)];
+            self.gaze = [self.steady_gaze[0].next((moved[5] * GLANCE).clamp(-0.6, 0.6), slow(EYE), dt), self.steady_gaze[1].next((-moved[6] * GLANCE).clamp(-0.4, 0.40), slow(EYE), dt)];
         }
         let sway = wrap(moved[0].to_radians() - self.turned()).to_degrees();
-        for (i, (value, pace)) in [(sway, HEAD), (moved[1], HEAD), (moved[2], HEAD), ((moved[3] / 0.12).clamp(-1.0, 1.0), LEAN), ((-moved[4] / 0.14).clamp(-1.0, 1.0), LEAN)].into_iter().enumerate() {
+        for (i, (value, pace)) in [(sway, HEAD), (moved[1], HEAD), (moved[2], HEAD), ((moved[3] / 0.30).clamp(-1.0, 1.0), LEAN), ((-moved[4] / 0.35).clamp(-1.0, 1.0), LEAN)].into_iter().enumerate() {
             let soft = if i < 3 { TURN[i] * (value / TURN[i]).tanh() } else { value };
-            self.head[i] = self.steady_head[i].next(soft, pace, dt);
+            self.head[i] = self.steady_head[i].next(soft, slow(pace), dt);
         }
+        let place = Vec3::new(moved[3], -moved[7], -moved[4]) * STRIDE;
+        self.place = self.steady_place.next(place.clamp(LOW, HIGH), slow(ROOT), dt);
     }
 
     pub fn update(&mut self, dt: f32) -> Mime {
@@ -290,7 +309,7 @@ impl Puppet {
             *face += (goal - *face) * share;
         }
         let at = &self.at;
-        let drawn: Sides = std::array::from_fn(|s| self.lids[s].max((0.085 - 0.16 * self.wide[s]) * (1.0 - self.lids[s]) + (-self.gaze[1]).max(0.0) * 0.95));
+        let drawn: Sides = std::array::from_fn(|s| self.lids[s].max((0.085 - 0.34 * self.wide[s]) * (1.0 - self.lids[s]) + (-self.gaze[1]).max(0.0) * 0.95));
         let mut sides = self.face.clone();
         for s in 0..2 {
             sides[at.squint][s] = (0.8 * self.face[at.squint][s] + 0.7 * self.face[at.cheek][s] + 0.44 * self.face[at.smile[s]][s]).clamp(0.0, 0.85) * (1.0 - self.lids[s]);
@@ -309,7 +328,8 @@ impl Puppet {
             }
         }
         let morphs = sides.iter().enumerate().map(|(shape, [a, b])| if shape == at.blink { a.max(*b) } else if a.abs() > b.abs() { *a } else { *b }).collect();
+        let place = self.spring.pull(self.place, DRIFT, dt);
         let [sway, nod, lean, aside, ahead] = self.head;
-        Mime { morphs, sides, eyes: [self.gaze; 2], scales: self.lids.map(|lid| 1.0 - 0.09 * smoothstep(lid, 0.55, 0.95)), pose: Pose { sway, nod, lean, aside, ahead, ..Pose::default() }, yaw: self.turned() }
+        Mime { morphs, sides, eyes: [self.gaze; 2], scales: self.lids.map(|lid| 1.0 - 0.09 * smoothstep(lid, 0.55, 0.95)), pose: Pose { sway, nod, lean, aside, ahead, ..Pose::default() }, yaw: self.turned(), place }
     }
 }

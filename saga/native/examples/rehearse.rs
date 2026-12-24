@@ -1,5 +1,5 @@
 use anyhow::Result;
-use sigrid::show::{Order, Report, run};
+use sigrid::{asset::Asset, show::{Order, Report, run}, take::Recorder, verdict::Signs};
 use std::{fs::File, io::Write, path::{Path, PathBuf}, time::{Duration, Instant}};
 
 fn main() -> Result<()> {
@@ -16,6 +16,7 @@ fn main() -> Result<()> {
         at += 1;
         Ok(at <= to)
     };
+    let (recorder, take) = Recorder::start(Path::new("work/takes"), "rehearsal", &Asset::load(Path::new("assets"))?.shapes)?;
     let mut last = Report::default();
     let order = |report: &Report| {
         if report.rate != last.rate {
@@ -24,5 +25,7 @@ fn main() -> Result<()> {
         }
         None::<Order>
     };
-    run(Path::new("."), &PathBuf::from("work/track/person.bin"), fast, Box::new(source), order, |frame| Ok(out.as_mut().map_or(Ok(()), |file| file.write_all(frame))?))
+    run(Path::new("."), &PathBuf::from("work/track/person.bin"), fast, Box::new(source), recorder, order, |frame| Ok(out.as_mut().map_or(Ok(()), |file| file.write_all(frame))?))?;
+    print!("{}", Signs::load(&take.finish()?)?.report());
+    Ok(())
 }

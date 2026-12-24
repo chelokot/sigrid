@@ -1,5 +1,5 @@
 use anyhow::{Result, anyhow};
-use ort::{ep::CUDA, environment::Environment, memory::{AllocationDevice, Allocator, AllocatorType, MemoryInfo, MemoryType}, session::{IoBinding, OutputSelector, RunOptions, Session, builder::GraphOptimizationLevel}, value::{DynTensor, DynTensorRef, DynTensorValueType}};
+use ort::{ep::ExecutionProviderDispatch, environment::Environment, memory::{AllocationDevice, Allocator, AllocatorType, MemoryInfo, MemoryType}, session::{IoBinding, OutputSelector, RunOptions, Session, builder::GraphOptimizationLevel}, value::{DynTensor, DynTensorRef, DynTensorValueType}};
 use std::path::{Path, PathBuf};
 
 pub struct Image {
@@ -81,6 +81,17 @@ struct Blend {
     kept: f32,
 }
 
+#[cfg(feature = "cuda")]
+fn card() -> ExecutionProviderDispatch {
+    ort::ep::CUDA::default().with_conv_max_workspace(true).with_cuda_graph(true).build()
+}
+
+#[cfg(not(feature = "cuda"))]
+fn card() -> ExecutionProviderDispatch {
+    use ort::ep::webgpu::{DawnBackendType, ValidationMode, WebGPU};
+    WebGPU::default().with_dawn_backend_type(DawnBackendType::Vulkan).with_validation_mode(ValidationMode::Disabled).build()
+}
+
 pub struct Engine {
     environment: Environment,
     weights: PathBuf,
@@ -92,13 +103,13 @@ impl Engine {
         Ok(Self { environment: ort::init().build()?, weights: weights.to_path_buf(), fast })
     }
 
-    pub fn small(&self, model: &str, wanted: &'static [&'static str]) -> Result<Net> {
-        Ok(Net { session: self.load(model, false, 1)?, wanted, card: None })
+    pub fn personal(&self, model: &str, wanted: &'static [&'static str]) -> Result<Option<Net>> {
+        self.weights.join(model).exists().then(|| Ok(Net { session: self.load(model, false, 1)?, wanted, card: None })).transpose()
     }
 
     pub fn open(&self, model: &str, wanted: &'static [&'static str]) -> Result<Net> {
         let session = self.load(model, self.fast, 4)?;
-        let card = if self.fast { Some(Card { binding: session.create_binding()?, inputs: vec![] }) } else { None };
+        let card = if self.fast && cfg!(feature = "cuda") { Some(Card { binding: session.create_binding()?, inputs: vec![] }) } else { None };
         Ok(Net { session, wanted, card })
     }
 
@@ -107,8 +118,7 @@ impl Engine {
         let builder = Session::builder(&self.environment)?.with_optimization_level(GraphOptimizationLevel::All).map_err(|e| failed(e.to_string()))?;
         let builder = builder.with_intra_op_spinning(false).map_err(|e| failed(e.to_string()))?;
         let builder = if fast {
-            let card = CUDA::default().with_conv_max_workspace(true).with_cuda_graph(true).build().error_on_failure();
-            builder.with_execution_providers([card]).and_then(|b| b.with_intra_threads(1))
+            builder.with_execution_providers([card().error_on_failure()]).and_then(|b| b.with_intra_threads(1))
         } else {
             builder.with_intra_threads(threads)
         };

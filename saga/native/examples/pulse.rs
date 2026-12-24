@@ -25,7 +25,7 @@ fn main() -> Result<()> {
         note(2);
         let found = finder.see(&image)?;
         note(3);
-        hand.offer(found);
+        hand.offer(found, None);
         let both = hand.see(&image)?;
         note(4);
         last = format!("nose {:?}, yaw {:.4}, wrist {:.4}, palms {:?}", marks.map(|m| m.at[1]), trunk.yaw, trunk.wrists[0], both.map(|h| h.map(|h| (h.flat[0], h.depth))));

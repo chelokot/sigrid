@@ -12,6 +12,7 @@ const BAR: f32 = 12.0;
 const SURE: f32 = 0.35;
 const VISIBLE: usize = 12;
 const APART: f32 = 0.5;
+const STRAY: f32 = 130.0;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Hand {
@@ -77,7 +78,19 @@ impl Watcher {
         self.areas.iter().any(Option::is_none)
     }
 
-    pub fn offer(&mut self, found: [Option<Area>; 2]) {
+    pub fn offer(&mut self, mut found: [Option<Area>; 2], wrists: Option<[Vec2; 2]>) {
+        if let Some(wrists) = wrists {
+            let foreign = [0, 1].map(|side| found[side].is_some_and(|area| {
+                let [own, other] = [side, 1 - side].map(|k| area.centre.distance(wrists[k]));
+                own > STRAY && own > other * 1.7
+            }));
+            for side in (0..2).filter(|&side| foreign[side]) {
+                let area = found[side].take();
+                if found[1 - side].is_none() && !foreign[1 - side] {
+                    found[1 - side] = area;
+                }
+            }
+        }
         for side in 0..2 {
             let taken = |area: &Area| self.areas[1 - side].is_some_and(|other| other.overlap(area) > APART);
             if self.areas[side].is_none() {

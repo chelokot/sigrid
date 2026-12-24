@@ -1,5 +1,6 @@
 #!/bin/bash
 set -e
+lsmod | grep -q "^v4l2loopback " && exit
 LOOPBACK=0.15.4
 KERNEL=$(uname -r)
 HOME_OF_MODULE="$HOME/.cache/sigrid-camera/$KERNEL"

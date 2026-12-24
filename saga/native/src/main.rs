@@ -1,16 +1,30 @@
 use anyhow::{Context, Result};
-use sigrid::{camera::{Virtual, Webcam}, keys::Keys, show::{Order, Report, run}, stage::{HIGH, WIDE}};
+use sigrid::{asset::Asset, camera::{Virtual, Webcam}, keys::Keys, show::{Order, Report, run}, stage::{HIGH, WIDE}, take::Recorder, verdict::Signs};
 use std::{io::Write, path::PathBuf, time::{Duration, Instant}};
 
 const HELP: &str = "B фон · G зелёный · C запомнить спокойное лицо · L выучить лицо заново · Q выход";
 
+fn stamp() -> String {
+    let mut now: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut now) };
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec)
+}
+
 fn main() -> Result<()> {
-    let folder = PathBuf::from(std::env::args().nth(1).context("использование: sigrid <папка saga>")?);
+    let folder = PathBuf::from(std::env::args().nth(1).context("использование: sigrid <папка saga> [--private]")?);
     let store = PathBuf::from(std::env::var("HOME")?).join(".local/share/sigrid");
     std::fs::create_dir_all(&store)?;
     let mut webcam = Webcam::open(WIDE as u32, HIGH as u32)?;
     let mut camera = Virtual::open(WIDE as u32, HIGH as u32)?;
     println!("{} → {} «Sigrid»\n{HELP}", webcam.path.display(), camera.path.display());
+    let (recorder, take) = if std::env::args().any(|a| a == "--private") {
+        println!("без записи");
+        (Recorder::silent(), None)
+    } else {
+        let (recorder, take) = Recorder::start(&store.join("takes"), &stamp(), &Asset::load(&folder.join("assets"))?.shapes)?;
+        println!("запись только на этом компьютере: {}", take.folder.display());
+        (recorder, Some(take))
+    };
     let keys = Keys::open()?;
     let mut told = Instant::now();
     let order = |report: &Report| {
@@ -29,8 +43,14 @@ fn main() -> Result<()> {
             _ => None,
         }
     };
-    let outcome = run(&folder, &store.join("person.bin"), true, Box::new(move |frame| webcam.next(frame).map(|()| true)), order, |frame| camera.show(frame));
+    let outcome = run(&folder, &store.join("person.bin"), true, Box::new(move |frame| webcam.next(frame).map(|()| true)), recorder, order, |frame| camera.show(frame));
     drop(keys);
     println!();
+    if let Some(take) = take {
+        let folder = take.finish()?;
+        let report = Signs::load(&folder)?.report();
+        std::fs::write(folder.join("report.txt"), &report)?;
+        println!("{report}{}", folder.join("report.txt").display());
+    }
     outcome
 }

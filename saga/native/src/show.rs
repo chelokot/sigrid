@@ -1,9 +1,10 @@
-use crate::{asset::Asset, double::Double, face::{Anatomy, Person}, net::{Engine, Image}, screen, stage::{HIGH, Look, Stage, WIDE, gust}, watch::{Sight, Watch}};
+use crate::{asset::Asset, take::{Recorder, signs}, double::Double, face::{Anatomy, Person}, net::{Engine, Image}, screen, stage::{HIGH, Look, Stage, WIDE, gust}, watch::{Sight, Watch}};
 use anyhow::Result;
-use std::{path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, mpsc::{Receiver, RecvTimeoutError, SyncSender, channel, sync_channel}}, thread, time::{Duration, Instant}};
+use std::{path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, atomic::{AtomicU32, Ordering}, mpsc::{Receiver, RecvTimeoutError, SyncSender, channel, sync_channel}}, thread, time::{Duration, Instant}};
 use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 
-const LATE: Duration = Duration::from_millis(50);
+const LATE: Duration = Duration::from_millis(80);
+const GAP: Duration = Duration::from_millis(70);
 const LONGEST: f32 = 0.1;
 
 pub type Source = Box<dyn FnMut(&mut Vec<u8>) -> Result<bool> + Send>;
@@ -25,6 +26,7 @@ pub struct Report {
 }
 
 struct Shot {
+    id: u32,
     bytes: Vec<u8>,
     taken: Instant,
 }
@@ -54,26 +56,44 @@ impl Latest {
 }
 
 struct Seen {
+    id: u32,
+    decode: f32,
     image: Arc<Image>,
     sight: Sight,
     taken: Instant,
     spent: f32,
 }
 
-fn capture(mut source: Source, out: &Latest) -> Result<()> {
-    let mut bytes = vec![];
-    while source(&mut bytes)? && out.put(Shot { bytes: std::mem::take(&mut bytes), taken: Instant::now() }) {}
+fn capture(mut source: Source, recorder: &Recorder, out: &Latest) -> Result<()> {
+    let (mut bytes, mut last) = (vec![], Instant::now());
+    for id in 0.. {
+        if !source(&mut bytes)? {
+            break;
+        }
+        let taken = Instant::now();
+        if id > 0 && taken - last > GAP {
+            recorder.event(format!("камера молчала {:.0} мс", (taken - last).as_secs_f32() * 1000.0));
+        }
+        last = taken;
+        recorder.frame(id, None, &bytes);
+        if !out.put(Shot { id, bytes: std::mem::take(&mut bytes), taken }) {
+            break;
+        }
+    }
     Ok(())
 }
 
-fn watch(engine: &Engine, shots: &Latest, out: SyncSender<Seen>) -> Result<()> {
+fn watch(engine: &Engine, recorder: &Recorder, shots: &Latest, out: SyncSender<Seen>) -> Result<()> {
     let mut watch = Watch::new(engine)?;
-    while let Some(Shot { bytes, taken }) = shots.take() {
+    recorder.event("сети готовы");
+    while let Some(Shot { id, bytes, taken }) = shots.take() {
         let start = Instant::now();
         let Ok(pixels) = JpegDecoder::new(ZCursor::new(&bytes)).decode() else { continue };
         let image = Arc::new(Image { pixels, wide: WIDE as usize, high: HIGH as usize });
+        let decode = since(start);
         let sight = watch.see(&image)?;
-        if out.send(Seen { image, sight, taken, spent: since(start) }).is_err() {
+        recorder.sight(id, None, &sight)?;
+        if out.send(Seen { id, decode, image, sight, taken, spent: since(start) - decode }).is_err() {
             break;
         }
     }
@@ -95,8 +115,15 @@ fn ease(slot: &mut f32, now: f32) {
     *slot += (now - *slot) * 0.1;
 }
 
-fn think(mut double: Double, profile: &Path, seen: Receiver<Seen>, wishes: Receiver<Order>, out: SyncSender<Scene>) -> Result<()> {
-    let (mut last, mut mood, mut watched) = (Instant::now(), 0, 0.0);
+fn tell(recorder: &Recorder, name: &str, before: &mut bool, now: bool) {
+    if *before != now {
+        recorder.event(format!("{name}: {}", if now { "вижу" } else { "потеряно" }));
+        *before = now;
+    }
+}
+
+fn think(mut double: Double, profile: &Path, recorder: &Recorder, drawn: &AtomicU32, seen: Receiver<Seen>, wishes: Receiver<Order>, out: SyncSender<Scene>) -> Result<()> {
+    let (mut last, mut mood, mut watched, mut before, mut known, mut queued) = (Instant::now(), 0, [0.0; 2], None::<Instant>, [false; 4], 0.0);
     loop {
         let news = match seen.recv_timeout(LATE) {
             Ok(news) => Some(news),
@@ -114,8 +141,12 @@ fn think(mut double: Double, profile: &Path, seen: Receiver<Seen>, wishes: Recei
         let dt = last.elapsed().as_secs_f32().clamp(0.005, LONGEST);
         last = Instant::now();
         if let Some(news) = &news {
-            watched = news.spent;
-            double.follow(&news.sight, &news.image, dt)?;
+            watched = [news.decode, news.spent];
+            let passed = before.replace(news.taken).map_or(dt, |b| (news.taken - b).as_secs_f32()).clamp(0.005, LONGEST);
+            double.follow(&news.sight, &news.image, passed)?;
+            tell(recorder, "лицо", &mut known[0], news.sight.marks.is_some());
+            tell(recorder, "левая рука", &mut known[1], news.sight.hands[0].is_some());
+            tell(recorder, "правая рука", &mut known[2], news.sight.hands[1].is_some());
         }
         if let Some(person) = double.learned() {
             person.save(profile)?;
@@ -123,14 +154,21 @@ fn think(mut double: Double, profile: &Path, seen: Receiver<Seen>, wishes: Recei
         let followed = since(last);
         double.sigrid.wind.gust = gust(mood);
         let mime = double.live(dt);
-        let scene = Scene { look: Look::new(&double.sigrid, mime, double.framing(), dt), taken: news.map(|n| n.taken), spent: [watched, followed, since(last) - followed], note: double.lesson() };
-        if out.send(scene).is_err() {
+        let lived = since(last) - followed;
+        tell(recorder, "рука упёрлась", &mut known[3], !double.sigrid.clear);
+        let (frame, delay) = news.as_ref().map_or((-1.0, 0.0), |n| (n.id as f32, since(n.taken)));
+        recorder.signs(signs([recorder.now() as f32, frame, dt, delay, watched[0], watched[1], followed, lived, f32::from_bits(drawn.load(Ordering::Relaxed)), queued], &double, &mime, news.as_ref().map(|n| &n.sight)));
+        let scene = Scene { look: Look::new(&double.sigrid, mime, double.framing(), dt), taken: news.map(|n| n.taken), spent: [watched[0] + watched[1], followed, lived], note: double.lesson() };
+        let ready = Instant::now();
+        let sent = out.send(scene);
+        queued = since(ready);
+        if sent.is_err() {
             return Ok(());
         }
     }
 }
 
-pub fn run(folder: &Path, profile: &PathBuf, fast: bool, source: Source, mut order: impl FnMut(&Report) -> Option<Order>, mut show: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+pub fn run(folder: &Path, profile: &PathBuf, fast: bool, source: Source, recorder: Recorder, mut order: impl FnMut(&Report) -> Option<Order>, mut show: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
     let assets = folder.join("assets");
     let engine = Engine::new(&folder.join("work/models/weights"), fast)?;
     let asset = Asset::load(&assets)?;
@@ -147,12 +185,19 @@ pub fn run(folder: &Path, profile: &PathBuf, fast: bool, source: Source, mut ord
     let (scenes, scene) = sync_channel(0);
     let (wishes, wish) = channel();
     let camera = thread::spawn({
-        let shots = shots.clone();
-        move || { let end = capture(source, &shots); shots.close(); end }
+        let (shots, recorder) = (shots.clone(), recorder.clone());
+        move || { let end = capture(source, &recorder, &shots); shots.close(); end }
     });
-    let eyes = thread::spawn(move || { let end = watch(&engine, &shots, sights); shots.close(); end });
+    let eyes = thread::spawn({
+        let (shots, recorder) = (shots.clone(), recorder.clone());
+        move || { let end = watch(&engine, &recorder, &shots, sights); shots.close(); end }
+    });
+    let pen = Arc::new(AtomicU32::new(0));
     let store = profile.clone();
-    let mind = thread::spawn(move || think(double, &store, seen, wish, scenes));
+    let mind = thread::spawn({
+        let (recorder, pen) = (recorder.clone(), pen.clone());
+        move || think(double, &store, &recorder, &pen, seen, wish, scenes)
+    });
     let mut packed = vec![0; (WIDE * HIGH * 2) as usize];
     let (mut told, mut count, mut report) = (Instant::now(), 0, Report::default());
     while let Ok(Scene { look, taken, spent, note }) = scene.recv() {
@@ -160,6 +205,7 @@ pub fn run(folder: &Path, profile: &PathBuf, fast: bool, source: Source, mut ord
         stage.draw(&look);
         stage.packed(&mut packed);
         let drawn = since(start);
+        pen.store(drawn.to_bits(), Ordering::Relaxed);
         show(&packed)?;
         count += 1;
         for (slot, now) in report.spent.iter_mut().zip([spent[0], spent[1], spent[2], drawn]) {
@@ -174,9 +220,10 @@ pub fn run(folder: &Path, profile: &PathBuf, fast: bool, source: Source, mut ord
         }
         report.note = note;
         match order(&report) {
-            Some(Order::Quit) => return Ok(()),
+            Some(Order::Quit) => break,
             Some(Order::Green) => stage.green = !stage.green,
             Some(wanted) => {
+                recorder.event(match wanted { Order::Mood => "клавиша: фон", Order::Calm => "клавиша: спокойное лицо", _ => "клавиша: выучить лицо" });
                 if let Order::Mood = wanted {
                     (stage.mood, stage.green) = ((stage.mood + 1) % stage.moods().count(), false);
                 }
@@ -185,6 +232,8 @@ pub fn run(folder: &Path, profile: &PathBuf, fast: bool, source: Source, mut ord
             None => {}
         }
     }
+    shots.close();
+    drop(scene);
     mind.join().unwrap()?;
     eyes.join().unwrap()?;
     camera.join().unwrap()

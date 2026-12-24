@@ -1,5 +1,6 @@
 use crate::{arms::Gestures, asset::Asset, contact::smoothstep, face::{Anatomy, CENTRE, FOCAL, Marks, Person, Reader}, lids::Lids, net::{Engine, Image}, puppet::{Mime, Puppet}, sigrid::Sigrid, stage::Framing, watch::Sight};
 use anyhow::Result;
+use glam::{Quat, Vec3};
 use std::{sync::Arc, thread::JoinHandle};
 
 const SPOT: [f32; 3] = [1.5, -3.0, 0.62];
@@ -111,6 +112,8 @@ impl Double {
         let raised = mime.pose.reaches.iter().any(|r| r.share > 0.0) || mime.yaw.abs() > 0.5;
         self.near = (self.near + dt * if raised { -1.6 } else { 0.35 }).clamp(-0.7, 1.0);
         self.sigrid.skeleton.heading = SPOT[2] + mime.yaw;
+        let at = Vec3::new(SPOT[0], 0.0, SPOT[1]) + Quat::from_rotation_y(SPOT[2]) * mime.place;
+        (self.sigrid.skeleton.place.x, self.sigrid.skeleton.place.z, mime.pose.rise) = (at.x, at.z, at.y);
         let steps = (dt / LEAP).ceil();
         for _ in 0..steps as usize {
             self.sigrid.update(dt / steps, &mime.pose);

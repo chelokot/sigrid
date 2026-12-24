@@ -24,9 +24,13 @@ pub struct Marks {
 }
 
 impl Marks {
+    pub fn span(&self) -> [DVec2; 2] {
+        self.at.iter().fold([DVec2::MAX, DVec2::MIN], |[low, high], p| [low.min(*p), high.max(*p)])
+    }
+
     pub fn haze(&self) -> f32 {
-        let (low, high) = self.at.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
-        (middle(self.blur.iter().copied()) / (high - low)) as f32
+        let [low, high] = self.span();
+        (middle(self.blur.iter().copied()) / (high.y - low.y)) as f32
     }
 }
 
@@ -106,7 +110,7 @@ impl Anatomy {
         let mouth = |n: &str| ["jaw", "lip", "lower", "upper_lip", "mouth", "tongue", "dimpler"].iter().any(|p| n.starts_with(p));
         let stiff = of(&|n| if n.contains("tongue") { 1.0 } else if ["cheek_puff_l", "cheek_puff_r", "cheek_suck_l", "cheek_suck_r", "jaw_thrust", "lips_toward", "chin_raiser_t"].contains(&n) { 2.0 } else { 0.35 });
         let haste = of(&|n| if lids(n) { 0.45f64 } else if mouth(n) { 0.16 } else { 0.10 }.powi(2));
-        let top = of(&|n| if n.contains("look") { 0.0 } else { 1.15 });
+        let top = of(&|n| if n.contains("look") { 0.0 } else if n.contains("brow") { 1.7 } else { 1.3 });
         Ok(Self { base, traits, muscles, joints, joint_traits, trust, eye, stiff, haste, top, names })
     }
 }

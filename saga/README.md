@@ -61,13 +61,32 @@ The first start downloads the built model (105 MB) from [Releases](https://githu
 
 ### Setting it up
 
-Weights, recordings, renders and everything the scripts generate stay out of git.
+Linux with a webcam and a Rust toolchain. The scene and the network weights (340 MB) come from [Releases](https://github.com/chelokot/sigrid/releases/tag/assets-1). They are for research and non-commercial use only, the licence texts are inside.
 
-1. Models go to `work/models`, prepared ONNX files to `work/models/weights`: [GNM and GLR](https://github.com/google/GNM) (`69a73d4`), [FAH](https://github.com/noahcao/FAH) (`4c0902a`), [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR). `pip install -r native/tools/requirements.txt` gives the Python side and the CUDA libraries.
+```bash
+saga/fetch.sh model mask
+cd saga/native
+cargo build --release                                          # NVIDIA, CUDA 13
+cargo build --release --no-default-features --features webgpu  # AMD and Intel, through Vulkan
+../mask-native.sh
+```
+
+- NVIDIA needs the CUDA libraries: `pip install -r tools/requirements.txt` in a venv at `~/.cache/sigrid-py/v`. An RTX laptop runs all the networks in about 16 ms per frame.
+- The Vulkan build works but is slow so far: about 92 ms per frame on a busy RX 7900 XTX, roughly 10 frames a second.
+- `camera.sh` builds the camera module on Fedora. Elsewhere install `v4l2loopback` from the distribution and load it before the start: `sudo modprobe v4l2loopback devices=1 video_nr=9 card_label=Sigrid exclusive_caps=1`.
+- `eyes.onnx` is personal and is not published. Without it the lids follow the face points and winks are weaker. To train your own: `record.sh`, `eyecut.py`, `eyenet.py`.
+
+### Recordings
+
+Every start writes a take to `~/.local/share/sigrid/takes`: the camera picture, what the networks saw, every moving value on every frame and a log. Nothing leaves the computer. `--private` turns it off. A take keeps at most 1.5 GB of video, all takes together 3 GB, and filming stops when less than 4 GB of disk is left.
+
+On exit the mask prints a report and saves it as `report.txt`: frame rate, time of every stage, shaking by body part, how often the face and hands were lost, and the worst moments with their time. `cargo run --release --example replay -- TAKE PERSON OUT [FROM TO]` runs the current code over an old take and prints the same report, so every change is measured on the same movements.
+
+### Rebuilding the parts
+
+1. Models go to `work/models`: [GNM and GLR](https://github.com/google/GNM) (`69a73d4`), [FAH](https://github.com/noahcao/FAH) (`4c0902a`), [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR).
 2. From this folder: `native/tools/fahexport.py` and `detexport.py` export the hand networks, `half.py` turns a network into half precision. `anatomy.py` writes the face muscles for `face.rs` and runs from `work`, as do the other tools that read `track/`.
-3. `eyes.onnx` is trained on a recording of the person: `record.sh`, `eyecut.py`, `eyenet.py`.
-4. `node native/capture.mjs` records the scene, `node native/golden.mjs` the reference motion for `cargo test`.
-5. `cargo build --release` in `native`, then copy `target/release/sigrid` and the `libonnxruntime_providers_*.so` next to it to `~/.cache/sigrid-native/run`.
+3. `node native/capture.mjs` records the scene, `node native/golden.mjs` the reference motion for `cargo test`.
 
 The browser version is still there as `./mask.sh`: MediaPipe in `web/tracker.js`, `web/puppet.js`, `web/mask.js`. A test browser must run without access to real cameras: `--use-fake-ui-for-media-stream` alone opens the webcam.
 

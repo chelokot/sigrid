@@ -8,17 +8,17 @@ const HIGH: usize = 32;
 const SPAN: f64 = 0.046;
 
 pub struct Lids {
-    net: Net,
+    net: Option<Net>,
     pixels: Vec<f32>,
 }
 
 impl Lids {
     pub fn new(engine: &Engine) -> Result<Self> {
-        Ok(Self { net: engine.small("eyes.onnx", &["open"])?, pixels: vec![0.0; 2 * WIDE * HIGH] })
+        Ok(Self { net: engine.personal("eyes.onnx", &["open"])?, pixels: vec![0.0; 2 * WIDE * HIGH] })
     }
 
     pub fn open(&mut self, image: &Image, reader: &Reader, person: &Person) -> Result<Option<[f32; 2]>> {
-        let Some(sockets) = reader.sockets(person) else { return Ok(None) };
+        let (Some(net), Some(sockets)) = (&mut self.net, reader.sockets(person)) else { return Ok(None) };
         for (side, (socket, pixels)) in sockets.into_iter().zip(self.pixels.chunks_exact_mut(WIDE * HIGH)).enumerate() {
             let step = FOCAL / socket.z * SPAN / WIDE as f64;
             let across = reader.turn.x_axis.truncate() * step * if side == 1 { -1.0 } else { 1.0 };
@@ -29,7 +29,7 @@ impl Lids {
                 *pixel = grey(image, at);
             }
         }
-        let found = self.net.run(&[("eye", TensorRef::from_array_view(([2, 1, HIGH, WIDE], &self.pixels[..]))?.upcast_ref())])?;
+        let found = net.run(&[("eye", TensorRef::from_array_view(([2, 1, HIGH, WIDE], &self.pixels[..]))?.upcast_ref())])?;
         Ok(Some([found[0][0].max(0.0), found[0][1].max(0.0)]))
     }
 }

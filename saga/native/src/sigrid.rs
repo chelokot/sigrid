@@ -1,4 +1,4 @@
-use crate::{arms::{Arms, Reach}, asset::Asset, cape::Cape, contact::{Arm, Hull, Veil, region}, motion::Stance, physics::{Chain, Strand, Wind}, skeleton::Skeleton};
+use crate::{arms::{Arms, Reach}, asset::Asset, cape::Cape, contact::{Arm, FAR, Hull, Veil, region}, motion::Stance, physics::{Chain, Strand, Wind}, skeleton::Skeleton};
 use anyhow::Result;
 use glam::{Mat4, Quat, Vec3};
 
@@ -6,10 +6,18 @@ const SOLE: f32 = 0.012;
 const SINK: f32 = 0.070;
 const TIP: f32 = 9.0;
 const TRUNK: f32 = 0.22;
-const MARGIN: f32 = 0.014;
+
+fn margin(near: u16) -> f32 {
+    match near {
+        region::HEAD => 0.003,
+        near if near & (region::TRUNK | region::LEGS) != 0 => 0.012,
+        _ => 0.006,
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct Pose {
+    pub rise: f32,
     pub nod: f32,
     pub sway: f32,
     pub lean: f32,
@@ -24,6 +32,7 @@ pub struct Sigrid {
     pub cape: Cape,
     pub wind: Wind,
     pub lift: f32,
+    pub clear: bool,
     stance: Stance,
     hull: Hull,
     limbs: Vec<usize>,
@@ -46,6 +55,7 @@ impl Sigrid {
             cape: Cape::new(asset, &skeleton)?,
             wind: Wind { base: Vec3::new(0.7, 0.0, -0.35), gust: 0.4, time: 0.0 },
             lift: 0.0,
+            clear: true,
             reach: Arms::new(&hull, &skeleton),
             eyes: (Vec3::from_slice(&asset.eyes[0]) + Vec3::from_slice(&asset.eyes[1])) / 2.0,
             limbs: hull.probes(region::ARM[0] | region::ARM[1] | region::HAND[0] | region::HAND[1]),
@@ -92,32 +102,38 @@ impl Sigrid {
         skeleton.refresh(0);
     }
 
-    fn untangle(&mut self, dt: f32) {
+    fn untangle(&mut self, dt: f32) -> bool {
         self.hull.update(&self.skeleton);
         let mut clear = true;
         for arm in &mut self.arms {
-            clear = arm.free(&mut self.hull, &mut self.skeleton, dt, MARGIN);
+            clear &= arm.free(&mut self.hull, &mut self.skeleton, dt, margin);
             self.hull.sort();
         }
         if !clear {
+            clear = true;
             for arm in &mut self.arms {
-                arm.hold(&mut self.hull, &mut self.skeleton, MARGIN);
+                clear &= arm.hold(&mut self.hull, &mut self.skeleton, margin);
                 self.hull.sort();
             }
         }
         self.arms.iter_mut().for_each(|arm| arm.keep(&self.skeleton));
         self.hull.follow(&self.skeleton, &self.limbs);
+        clear
     }
 
     pub fn update(&mut self, dt: f32, pose: &Pose) {
         self.wind.time += dt;
         self.stance.update(&mut self.skeleton, dt);
-        self.skeleton.place.y = self.lift + SOLE - SINK;
+        self.skeleton.place.y = self.lift + SOLE - SINK + pose.rise;
         self.skeleton.refresh(0);
         self.bend(pose);
+        for (arm, reach) in self.arms.iter_mut().zip(pose.reaches.iter().rev()) {
+            arm.relax(&self.skeleton);
+            arm.touch = reach.touch;
+        }
         let eyes = self.head().transform_point3(self.eyes);
         self.reach.reach(&mut self.skeleton, eyes, Quat::from_rotation_y(pose.scene), &pose.reaches);
-        self.untangle(dt);
+        self.clear = self.untangle(dt);
         for chain in &mut self.chains {
             chain.update(dt, &self.hull, &mut self.skeleton, &self.wind);
         }
@@ -136,8 +152,16 @@ impl Sigrid {
 
     pub fn closest(&self) -> [f32; 3] {
         let hull = &self.hull;
-        let least = |probes: u16, rivals: u16| hull.probes(probes).into_iter().map(|i| hull.distance(hull.points[i], rivals).gap).fold(f32::MAX, f32::min);
-        [least(region::HAND[0] | region::HAND[1], region::HEAD), least(region::HAND[0] | region::HAND[1], region::TRUNK | region::LEGS), least(region::HAND[0], region::ARM[1] | region::HAND[1])]
+        let touches = |probes: u16, rivals: u16| hull.probes(probes).into_iter().map(move |i| hull.distance(hull.points[i], rivals));
+        let [head, trunk] = touches(region::HAND[0] | region::HAND[1], region::CORE).fold([FAR; 2], |[head, trunk], touch| match hull.region.get(touch.near) {
+            Some(&region::HEAD) => [head.min(touch.gap), trunk],
+            _ => [head, trunk.min(touch.gap)],
+        });
+        [head, trunk, touches(region::HAND[0], region::ARM[1] | region::HAND[1]).map(|touch| touch.gap).fold(FAR, f32::min)]
+    }
+
+    pub fn fingers(&self, reaches: &[Reach; 2]) -> [f32; 2] {
+        self.reach.tightest(&self.skeleton, reaches)
     }
 
     pub fn head(&self) -> Mat4 {
