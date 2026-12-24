@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, median_filter
+from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from saga.forge import face
@@ -12,6 +13,7 @@ from saga.forge.figure import OFFSET, STATURE
 from saga.forge import strands as st
 from saga.forge import tailor as tl
 from saga.forge.tailor import Piece, smooth, unit
+
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK, OUT = os.path.join(HERE, "work"), os.path.join(HERE, "assets")
@@ -715,10 +717,14 @@ face_root = np.concatenate([r[1] for r in face_rows] + [fuzz_root])
 kind = np.concatenate([np.full(len(r[0]), 0 if i < len(lash_rows) else 1) for i, r in enumerate(face_rows)] + [np.full(down_count, 2)])
 is_upper = np.concatenate([np.full(len(r[0]), float(r[2])) for r in face_rows] + [np.zeros(down_count)])
 near_d, near_i = figure["tree"].query(face_root, k=3)
+brow_root = np.concatenate([r[1] for r in brow_rows])
+raw = dict(raw)
+raw["shape_blink"] = raw["shape_blink"] * smooth(0.001, 0.007, cKDTree(brow_root).query(points)[0])[:, None]
 share_ = 1 / (near_d + 1e-5)
 share_ /= share_.sum(1, keepdims=True)
 face_morph = np.stack([(raw["shape_" + n][near_i] * share_[..., None]).sum(1) for n in shape_names], 1).astype(np.float32)
 face_morph[:sum(map(len, lash_morphs))] = np.concatenate(lash_morphs)
+face_morph[np.arange(len(kind))[kind == 1], shape_names.index("blink")] = 0
 log("lashes, brows, down", face_position.shape)
 
 cover = np.full(len(points), -1.0)
