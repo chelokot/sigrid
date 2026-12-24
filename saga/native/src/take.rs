@@ -196,6 +196,7 @@ pub fn signs(times: [f32; 10], double: &Double, mime: &Mime, sight: Option<&Sigh
 }
 
 pub struct Moment {
+    pub id: u32,
     pub at: f64,
     pub sight: Sight,
     reel: PathBuf,
@@ -225,7 +226,7 @@ pub fn moments(folder: &Path) -> Result<Vec<Moment>> {
             break;
         }
         if let Some(&(at, reel, offset, size)) = places.get(&id) {
-            list.push(Moment { at, sight: bincode::deserialize(&rest[16..16 + length])?, reel: folder.join(format!("camera-{reel:04}.mjpg")), offset, length: size as usize });
+            list.push(Moment { id, at, sight: bincode::deserialize(&rest[16..16 + length])?, reel: folder.join(format!("camera-{reel:04}.mjpg")), offset, length: size as usize });
         }
         rest = &rest[16 + length..];
     }

@@ -9,6 +9,8 @@ const NOSE: usize = 147;
 const BELOW: f64 = 0.8;
 const SEEN: Noise = Noise { floor: 4.0, size: 1.0 };
 const SURE: [f32; 2] = [0.93, 0.965];
+const STILL: [f32; 2] = [0.35, 0.65];
+const SHOWN: [f32; 2] = [0.3, 0.7];
 
 const HUSHED: [&str; 11] = ["close", "press", "pucker", "roll", "rollUp", "chin", "shrug", "puff", "stretch", "funnel", "shift"];
 const LIPS: [(&str, f32, f32); 7] = [("smileL", -1.8, 0.67), ("smileR", -2.0, 0.72), ("sneer", 1.5, 0.38), ("frown", 0.8, -0.29), ("dimple", -1.8, 0.43), ("upperUp", 2.3, 0.21), ("lowerDown", 5.8, -1.2)];
@@ -59,7 +61,9 @@ impl Tongue {
     }
 
     pub fn follow(&mut self, [out, aside]: [f32; 2], dt: f32) {
-        let out = smoothstep(out, SURE[0], SURE[1]) * out.min(1.0);
+        let shown = smoothstep(self.at[0], SHOWN[0], SHOWN[1]);
+        let [low, high] = [0, 1].map(|k| SURE[k] + (STILL[k] - SURE[k]) * shown);
+        let out = smoothstep(out, low, high);
         self.at = [self.steady[0].next(out, SEEN, dt), self.steady[1].next(aside.clamp(-1.0, 1.0), SEEN, dt)];
     }
 

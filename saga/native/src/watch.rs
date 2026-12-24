@@ -1,6 +1,5 @@
-use crate::{body::{self, Body}, face::{self, Marks}, hands::{self, Area, Hand}, net::{Engine, Image}};
+use crate::{body::{self, Aim, Body}, face::{self, Marks}, hands::{self, Area, Hand}, net::{Engine, Image}};
 use anyhow::Result;
-use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::{sync::{Arc, mpsc::{Receiver, SyncSender, sync_channel}}, thread};
 
@@ -39,7 +38,7 @@ pub struct Watch {
     body: Worker<Body>,
     finder: Worker<[Option<Area>; 2]>,
     hands: hands::Watcher,
-    wrists: Option<[Vec2; 2]>,
+    aim: Option<Aim>,
     count: usize,
 }
 
@@ -51,7 +50,7 @@ impl Watch {
             body: Worker::new(move |image| body.see(image)),
             finder: Worker::new(move |image| finder.see(image)),
             hands: hands::Watcher::new(engine)?,
-            wrists: None,
+            aim: None,
             count: 0,
         };
         let blank = Arc::new(Image { wide: 1280, high: 720, pixels: vec![0; 1280 * 720 * 3] });
@@ -77,16 +76,19 @@ impl Watch {
         if seek {
             self.finder.start(image);
         }
-        let hands = self.hands.see(image);
+        let hands = self.hands.see(image, self.aim.as_ref());
         let marks = self.face.finish();
         let body = trunk.then(|| self.body.finish()).transpose();
         let found = seek.then(|| self.finder.finish()).transpose();
         let sight = Sight { marks: marks?, body: body?, hands: hands? };
         if let (Some(body), Some(marks)) = (&sight.body, &sight.marks) {
-            self.wrists = Some(body.aim(marks));
+            self.aim = Some(body.aim(marks));
+        }
+        if sight.marks.is_none() {
+            self.aim = None;
         }
         if let Some(found) = found? {
-            self.hands.offer(found, self.wrists);
+            self.hands.offer(found, self.aim.as_ref());
         }
         Ok(sight)
     }

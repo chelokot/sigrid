@@ -1,23 +1,26 @@
-use anyhow::{Result, anyhow};
-use sigrid::{net::{Engine, Image}, watch::{Sight, Watch}};
-use std::{io::BufWriter, path::Path, time::Instant};
+use anyhow::{Result, anyhow, bail};
+use sigrid::{net::{Engine, Image}, take, watch::Watch};
+use std::{io::{BufWriter, Write}, path::Path, sync::Arc, time::Instant};
 use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let (from, to): (usize, usize) = (args[1].parse()?, args[2].parse()?);
-    let engine = Engine::new(Path::new("work/models/weights"), args.len() < 5)?;
-    let mut watch = Watch::new(&engine)?;
-    let mut sights: Vec<Sight> = vec![];
+    let [_, folder, out, from, to] = &args[..] else { bail!("track TAKE OUT FROM TO") };
+    let (from, to): (f64, f64) = (from.parse()?, to.parse()?);
+    let mut watch = Watch::new(&Engine::new(Path::new("work/models/weights"), true)?)?;
+    let mut sights = BufWriter::new(std::fs::File::create(out)?);
     let mut spent = vec![];
-    for k in from..to {
-        let file = std::fs::read(format!("work/me/frames/{k:05}.jpg"))?;
-        let pixels = JpegDecoder::new(ZCursor::new(&file)).decode().map_err(|e| anyhow!("{e:?}"))?;
+    for moment in take::moments(Path::new(folder))?.iter().filter(|m| m.at >= from && m.at < to) {
+        let pixels = JpegDecoder::new(ZCursor::new(&moment.picture()?)).decode().map_err(|e| anyhow!("{e:?}"))?;
         let clock = Instant::now();
-        sights.push(watch.see(&std::sync::Arc::new(Image { pixels, wide: 1280, high: 720 }))?);
+        let sight = bincode::serialize(&watch.see(&Arc::new(Image { pixels, wide: 1280, high: 720 }))?)?;
         spent.push(clock.elapsed().as_secs_f64() * 1e3);
+        sights.write_all(&moment.id.to_le_bytes())?;
+        sights.write_all(&moment.at.to_le_bytes())?;
+        sights.write_all(&(sight.len() as u32).to_le_bytes())?;
+        sights.write_all(&sight)?;
     }
     spent.sort_by(f64::total_cmp);
-    println!("{from}..{to} p50 {:.1} p95 {:.1} ms", spent[spent.len() / 2], spent[spent.len() * 95 / 100]);
-    Ok(bincode::serialize_into(BufWriter::new(std::fs::File::create(&args[3])?), &sights)?)
+    println!("{} frames, p50 {:.1} p95 {:.1} ms", spent.len(), spent[spent.len() / 2], spent[spent.len() * 95 / 100]);
+    Ok(())
 }

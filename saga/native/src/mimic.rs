@@ -1,6 +1,6 @@
-use crate::{face::{Marks, Person, Reader, floats, middle, solve}, steady::{Band, Flow}};
+use crate::{contact::smoothstep, face::{Marks, Person, Reader, floats, solve}, hands::Hand, steady::{Band, Flow}};
 use anyhow::Result;
-use glam::{DVec2, DVec3, Vec2};
+use glam::{DMat3, DVec2, DVec3, Vec2};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -12,8 +12,13 @@ const BOTH_WAYS: &str = "shift";
 const MOST: f64 = 1.5;
 const BLUR: f64 = 2.0;
 const EDGE: f64 = 6.0;
-const LEARN: f32 = 12.0;
-const HABIT: f64 = 3.0;
+const HIDDEN: [f32; 2] = [0.15, 0.5];
+const MEMORY: f64 = 45.0;
+const STRANGE: f64 = 1.5;
+const HABIT: f64 = 8.0;
+const TIES: DVec3 = DVec3::new(0.04, 0.04, 0.10);
+const HOLD: f64 = 0.3;
+const PACE: f64 = 1.0 / 30.0;
 const ROUNDS: usize = 24;
 const BROWS: Band = Band { still: 0.6, quick: 3.2 };
 const SMILE: Band = Band { still: 0.6, quick: 4.0 };
@@ -34,6 +39,25 @@ struct Column {
     least: f64,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Habit {
+    left: DMat3,
+    right: DVec3,
+    at: DVec3,
+}
+
+impl Habit {
+    fn learn(&mut self, gap: DVec2, axes: &[DVec3; 2], clear: f64, dt: f64) {
+        let odd = gap - DVec2::from(axes.map(|axis| axis.dot(self.at)));
+        let share = clear * dt / (1.0 + odd.length_squared() / (STRANGE * STRANGE));
+        let fade = (-dt / MEMORY).exp();
+        let seen = |a: DVec3| DMat3::from_cols(a * a.x, a * a.y, a * a.z);
+        self.left = self.left * fade + (seen(axes[0]) + seen(axes[1])) * share;
+        self.right = self.right * fade + (axes[0] * gap.x + axes[1] * gap.y) * share;
+        self.at = ((self.left + DMat3::from_diagonal(TIES)).inverse() * self.right).clamp_length_max(HABIT);
+    }
+}
+
 pub struct Mimic {
     marks: Vec<usize>,
     trust: Vec<f64>,
@@ -41,9 +65,7 @@ pub struct Mimic {
     columns: Vec<Column>,
     flow: Flow,
     at: Vec<f64>,
-    habit: Vec<DVec2>,
-    seen: Vec<Vec<DVec2>>,
-    age: f32,
+    habits: Vec<Habit>,
     count: usize,
 }
 
@@ -65,25 +87,14 @@ impl Mimic {
         let groups = names.shapes.iter().map(|(name, _)| GROUPS.iter().find(|(own, _)| name.starts_with(own)).map_or(2, |(_, group)| *group));
         let flow = Flow::new(BANDS.to_vec(), groups);
         let ways = ways.chunks_exact(3 * columns.len()).map(|row| row.chunks_exact(3).map(DVec3::from_slice).collect()).collect();
-        Ok(Self { trust: trust.to_vec(), ways, flow, at: vec![0.0; columns.len()], habit: vec![DVec2::ZERO; names.marks.len()], seen: vec![vec![]; names.marks.len()], age: 0.0, count: shapes.len(), marks: names.marks, columns })
+        Ok(Self { trust: trust.to_vec(), ways, flow, at: vec![0.0; columns.len()], habits: vec![Habit::default(); names.marks.len()], count: shapes.len(), marks: names.marks, columns })
     }
 
     pub fn calm(&mut self) {
-        self.seen.iter_mut().for_each(Vec::clear);
-        self.age = 0.0;
+        self.habits.fill(Habit::default());
     }
 
-    fn learn(&mut self, drifts: &[(DVec2, [DVec3; 2], f64)], dt: f32) {
-        self.age += dt;
-        for ((seen, habit), (gap, [across, up], trust)) in self.seen.iter_mut().zip(&mut self.habit).zip(drifts) {
-            if *trust > 0.0 {
-                seen.push(glam::DMat2::from_cols(DVec2::new(across.x, up.x), DVec2::new(across.y, up.y)).inverse() * *gap);
-                *habit = DVec2::new(middle(seen.iter().map(|s| s.x)), middle(seen.iter().map(|s| s.y))).clamp_length_max(HABIT);
-            }
-        }
-    }
-
-    pub fn read(&mut self, reader: &Reader, person: &Person, marks: &Marks, size: Vec2, clear: f32, dt: f32) -> Vec<Sides> {
+    pub fn read(&mut self, reader: &Reader, person: &Person, marks: &Marks, hands: &[Option<Hand>; 2], size: Vec2, clear: f32, dt: f32) -> Vec<Sides> {
         let edge = size.as_dvec2() - EDGE;
         let drifts: Vec<_> = self
             .marks
@@ -92,44 +103,46 @@ impl Mimic {
                 let (gap, axes, scale) = reader.drift(person, marks, mark);
                 let at = marks.at[mark];
                 let inside = at.cmpgt(DVec2::splat(EDGE)).all() && at.cmplt(edge).all();
-                (gap, axes, if inside { 1.0 / (1.0 + (marks.blur[mark] * scale / BLUR).powi(2)) } else { 0.0 })
+                let bare = 1.0 - hands.iter().flatten().map(|hand| hand.covers(at.as_vec2(), EDGE as f32)).fold(0.0, f32::max);
+                (gap, axes, if inside { f64::from(bare) / (1.0 + (marks.blur[mark] * scale / BLUR).powi(2)) } else { 0.0 })
             })
             .collect();
-        if self.age < LEARN {
-            self.learn(&drifts, dt);
+        for (habit, (gap, axes, clear)) in self.habits.iter_mut().zip(&drifts) {
+            habit.learn(*gap, axes, *clear, f64::from(dt));
         }
         let count = self.columns.len();
         let (mut left, mut right) = (vec![0.0; count * count], vec![0.0; count]);
+        let mut full = vec![0.0; count];
         let whole: f64 = self.trust.iter().sum();
-        for (((ways, habit), trust), (gap, axes, clear)) in self.ways.iter().zip(&self.habit).zip(&self.trust).zip(&drifts) {
+        for (((ways, habit), trust), (gap, axes, clear)) in self.ways.iter().zip(&self.habits).zip(&self.trust).zip(&drifts) {
             let share = trust * clear / whole;
-            if share == 0.0 {
-                continue;
-            }
             for (axis, gap) in axes.iter().zip(gap.to_array()) {
-                let gap = gap - axis.truncate().dot(*habit);
+                let gap = gap - axis.dot(habit.at);
                 let row: Vec<f64> = ways.iter().map(|way| axis.dot(*way)).collect();
                 for (i, own) in row.iter().enumerate() {
+                    full[i] += own * own * trust / whole;
                     let own = own * share;
                     right[i] += own * gap;
                     left[i * count..(i + 1) * count].iter_mut().zip(&row).for_each(|(sum, other)| *sum += own * other);
                 }
             }
         }
+        let steps: Vec<f32> = full.iter().enumerate().map(|(i, full)| dt * clear * smoothstep((left[i * count + i] / full) as f32, HIDDEN[0], HIDDEN[1])).collect();
         for (i, column) in self.columns.iter().enumerate() {
             left[i * count + i] += column.ridge;
         }
         solve(&mut left.clone(), &mut right, count, 1);
         let seen: Vec<f32> = right.iter().map(|&v| v as f32).collect();
-        let smooth = self.flow.next(&seen, dt * clear);
+        let smooth = self.flow.next(&seen, &steps);
         for (row, right) in left.chunks_exact(count).zip(&mut right) {
             *right = row.iter().zip(&smooth).map(|(a, &b)| a * f64::from(b)).sum();
         }
+        let (before, hold) = (self.at.clone(), HOLD * PACE / f64::from(dt));
         for _ in 0..ROUNDS {
             for (i, column) in self.columns.iter().enumerate() {
                 let row = &left[i * count..(i + 1) * count];
-                let pull = right[i] - row.iter().zip(&self.at).map(|(a, b)| a * b).sum::<f64>();
-                self.at[i] = (self.at[i] + pull / row[i]).clamp(column.least, MOST);
+                let pull = right[i] - row.iter().zip(&self.at).map(|(a, b)| a * b).sum::<f64>() + hold * (before[i] - self.at[i]);
+                self.at[i] = (self.at[i] + pull / (row[i] + hold)).clamp(column.least, MOST);
             }
         }
         let mut goal = vec![[0.0; 2]; self.count];

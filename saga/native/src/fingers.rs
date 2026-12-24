@@ -1,5 +1,5 @@
 use crate::{contact::{Hull, smoothstep}, hands::JOINTS, skeleton::Skeleton, steady::{Noise, Steady, Steady3}};
-use glam::{Mat3, Quat, Vec3};
+use glam::{FloatExt, Mat3, Quat, Vec3};
 
 const NAMES: [&str; 4] = ["index", "middle", "ring", "pinky"];
 const CURL: Noise = Noise { floor: 0.8, size: 0.035 };
@@ -10,17 +10,27 @@ const SPREADS: [[f32; 2]; 4] = [[-0.12, 0.40], [-0.17, 0.14], [-0.28, 0.10], [-0
 const BESIDE: [f32; 3] = [0.035, 0.035, 0.05];
 const OPEN: Vec3 = Vec3::new(0.80, 0.55, 0.12);
 const TOUCH: f32 = 0.0015;
+const FIST: [f32; 3] = [1.40, 1.72, 1.00];
+const CLENCHED: [f32; 2] = [2.2, 2.9];
+const PINCH: Noise = Noise { floor: 1.5, size: 0.06 };
+const NEAR: [f32; 2] = [0.030, 0.052];
+const GAP: Noise = Noise { floor: 1.5, size: 0.002 };
+const MEET: f32 = 0.022;
+const CURLED: [f32; 2] = [2.3, 2.7];
+const CLOSER: usize = 4;
 
 #[derive(Clone, Copy)]
 pub struct Grip {
     bends: [[f32; 3]; 4],
     spreads: [f32; 4],
     thumb: [Vec3; 3],
+    pinch: [f32; 4],
+    gap: f32,
 }
 
 impl Default for Grip {
     fn default() -> Self {
-        Self { bends: [[0.2; 3]; 4], spreads: [0.0; 4], thumb: [Vec3::Y; 3] }
+        Self { bends: [[0.2; 3]; 4], spreads: [0.0; 4], thumb: [Vec3::Y; 3], pinch: [0.0; 4], gap: 0.0 }
     }
 }
 
@@ -29,6 +39,8 @@ pub struct Feel {
     bends: [[Steady; 3]; 4],
     spreads: [Steady; 4],
     thumb: [Steady3; 3],
+    pinch: [Steady; 4],
+    gap: Steady,
 }
 
 fn wrap(angle: f32) -> f32 {
@@ -43,18 +55,28 @@ impl Feel {
     pub fn follow(&mut self, solid: &[Vec3; JOINTS], palm: Mat3, side: usize, trust: f32, dt: f32) -> Grip {
         let way = |from: usize| palm.transpose() * (solid[from + 1] - solid[from]).normalize();
         let mut grip = Grip::default();
+        let mut nearest = f32::MAX;
         for finger in 0..4 {
             let ways = [0, 1, 2].map(|k| way(5 + finger * 4 + k));
             let raw = ways[0].x.atan2(ways[0].y.hypot(ways[0].z));
             let across = |v: Vec3| (inward(side) * v.z).atan2(v.y * raw.cos() + v.x * raw.sin());
             let turns = ways.map(across);
             let bends = [turns[0], wrap(turns[1] - turns[0]), wrap(turns[2] - turns[1])];
+            let bends: [f32; 3] = std::array::from_fn(|k| bends[k].clamp(BENDS[k][0], BENDS[k][1]));
+            let curl = bends.iter().sum::<f32>();
+            let clenched = smoothstep(curl, CLENCHED[0], CLENCHED[1]);
             for k in 0..3 {
-                grip.bends[finger][k] = self.bends[finger][k].next(bends[k].clamp(BENDS[k][0], BENDS[k][1]), CURL.thick(trust), dt);
+                let bend = bends[k] + (FIST[k] - bends[k]).max(0.0) * clenched;
+                grip.bends[finger][k] = self.bends[finger][k].next(bend, CURL.thick(trust), dt);
             }
+            let apart = solid[4].distance(solid[8 + finger * 4]);
+            let pinch = (1.0 - smoothstep(apart, NEAR[0], NEAR[1])) * (1.0 - smoothstep(curl, CURLED[0], CURLED[1]));
+            grip.pinch[finger] = self.pinch[finger].next(pinch, PINCH.thick(trust), dt);
+            nearest = nearest.min(apart);
             let spread = raw.clamp(SPREADS[finger][0], SPREADS[finger][1]) * (1.0 - smoothstep(turns[0], 0.7, 1.4));
             grip.spreads[finger] = self.spreads[finger].next(spread, SPREAD.thick(trust), dt);
         }
+        grip.gap = self.gap.next((nearest - MEET).max(0.0), GAP, dt);
         grip.spreads[0] = grip.spreads[0].max(grip.spreads[1] + BESIDE[0]);
         grip.spreads[2] = grip.spreads[2].min(grip.spreads[1] - BESIDE[1]);
         grip.spreads[3] = grip.spreads[3].min(grip.spreads[2] - BESIDE[2]);
@@ -169,14 +191,51 @@ impl Fingers {
             }
             (1..5).map(|b| self.between(skeleton, 0, b)).fold(f32::MAX, f32::min) >= TOUCH
         };
-        if pose(skeleton, 0.0) {
+        if !pose(skeleton, 0.0) {
+            let (mut low, mut high) = (0.0, 1.0);
+            for _ in 0..6 {
+                let middle = (low + high) / 2.0;
+                if pose(skeleton, middle) { high = middle } else { low = middle }
+            }
+            pose(skeleton, high);
+        }
+        let (finger, share) = grip.pinch.into_iter().enumerate().fold((0, 0.0), |most, now| if now.1 > most.1 { now } else { most });
+        if share > 0.0 {
+            self.pinch(skeleton, finger, share, grip.gap);
+        }
+    }
+
+    fn pinch(&self, skeleton: &mut Skeleton, finger: usize, share: f32, gap: f32) {
+        let roots = [self.thumb[0], self.long[finger][0]];
+        let calm = roots.map(|b| skeleton.bones[b].turn);
+        let room = self.radii[0][2] + self.radii[finger + 1][2] + TOUCH + gap;
+        let free = self.tightest(skeleton).into_iter().fold(0.0, f32::min);
+        let mut meet = |share: f32| {
+            for (bone, calm) in roots.into_iter().zip(calm) {
+                skeleton.bones[bone].turn = calm;
+                skeleton.refresh(bone);
+            }
+            let goal = room.lerp(self.tip(skeleton, 0).distance(self.tip(skeleton, finger + 1)), 1.0 - share);
+            for _ in 0..CLOSER {
+                let ends = [self.tip(skeleton, 0), self.tip(skeleton, finger + 1)];
+                let way = ends[1] - ends[0];
+                let step = way.normalize() * (way.length() - goal).max(0.0) / 2.0;
+                for ((bone, tip), step) in roots.into_iter().zip(ends).zip([step, -step]) {
+                    let root = skeleton.point(bone);
+                    skeleton.spin(bone, Quat::from_rotation_arc((tip - root).normalize(), (tip + step - root).normalize()));
+                    skeleton.refresh(bone);
+                }
+            }
+            self.tightest(skeleton).into_iter().fold(f32::MAX, f32::min) >= free
+        };
+        if meet(share) {
             return;
         }
-        let (mut low, mut high) = (0.0, 1.0);
-        for _ in 0..6 {
+        let (mut low, mut high) = (0.0, share);
+        for _ in 0..4 {
             let middle = (low + high) / 2.0;
-            if pose(skeleton, middle) { high = middle } else { low = middle }
+            if meet(middle) { low = middle } else { high = middle }
         }
-        pose(skeleton, high);
+        meet(low);
     }
 }

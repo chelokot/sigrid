@@ -81,12 +81,12 @@ impl Flow {
         Self { bands, strands: groups.map(strand).collect(), fresh: true }
     }
 
-    pub fn next(&mut self, seen: &[f32], dt: f32) -> Vec<f32> {
+    pub fn next(&mut self, seen: &[f32], steps: &[f32]) -> Vec<f32> {
         if std::mem::take(&mut self.fresh) {
             self.strands.iter_mut().zip(seen).for_each(|(strand, &x)| (strand.at, strand.last) = ([x; 2], [x; 2]));
         }
         let mut crowd = vec![[0.0f32; 2]; self.bands.len()];
-        let odds: Vec<f32> = self.strands.iter_mut().zip(seen).map(|(strand, &x)| {
+        let odds: Vec<f32> = self.strands.iter_mut().zip(seen).zip(steps).map(|((strand, &x), &dt)| {
             let bend = (x - 2.0 * strand.last[0] + strand.last[1]).abs() / BEND;
             strand.last = [x, strand.last[0]];
             strand.noise = (strand.noise * (LEARN * (bend - strand.noise).signum()).exp()).max(FINE);
@@ -96,7 +96,7 @@ impl Flow {
             crowd[strand.group][1] += 1.0;
             odd
         }).collect();
-        self.strands.iter_mut().zip(seen).zip(odds).map(|((strand, &x), odd)| {
+        self.strands.iter_mut().zip(seen).zip(steps).zip(odds).map(|(((strand, &x), &dt), odd)| {
             let [sum, count] = crowd[strand.group];
             let moved = smoothstep(odd.midpoint(sum / count).sqrt(), STIRRED[0], STIRRED[1]);
             strand.stir = moved.max(strand.stir + (moved - strand.stir) * share(SETTLE, dt));
@@ -197,7 +197,7 @@ mod tests {
                 let mut way = |time: f32, rise: f32| -> Vec<f32> {
                     (0..(time / step) as usize).map(|_| {
                         dice = dice.wrapping_mul(1664525).wrapping_add(1013904223);
-                        flow.next(&[rise + noise * ((dice >> 16) as f32 / 32768.0 - 1.0)], step)[0]
+                        flow.next(&[rise + noise * ((dice >> 16) as f32 / 32768.0 - 1.0)], &[step])[0]
                     }).collect()
                 };
                 let calm = way(12.0, 0.0);

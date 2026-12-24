@@ -14,7 +14,9 @@ const SLIT: f32 = 0.55;
 const BLINK: [f32; 2] = [0.28, 0.48];
 const DROWSY: [f32; 2] = [0.40, 0.60];
 const WAKING: f32 = 4.0;
-const GAINS: [(&str, f32, f32); 5] = [("frown", 1.45, MOST), ("browDownL", 5.0, 2.8), ("browDownR", 5.0, 2.8), ("browInner", 2.0, 1.8), ("sneer", 1.2, MOST)];
+const GAINS: [(&str, f32, f32); 7] = [("frown", 1.45, MOST), ("browDownL", 5.0, 2.8), ("browDownR", 5.0, 2.8), ("browInner", 2.0, 1.8), ("sneer", 1.2, MOST), ("shift", 1.0, 1.0), ("pucker", 1.0, 1.15)];
+const SIDELONG: [(&str, f32); 4] = [("pucker", 0.45), ("funnel", 0.45), ("roll", 0.85), ("rollUp", 0.85)];
+const ASKEW: [f32; 2] = [0.15, 0.80];
 const MOUTH: [&str; 18] = ["jaw", "close", "press", "pucker", "funnel", "stretch", "frown", "dimple", "upperUp", "lowerDown", "roll", "rollUp", "shrug", "chin", "shift", "puff", "smileL", "smileR"];
 const BORDER: f64 = 14.0;
 const PINCH: [f32; 3] = [0.26, 0.13, 0.12];
@@ -82,6 +84,7 @@ pub struct Puppet {
     awake: Sides,
     skew: [f32; 5],
     scowl: [usize; 2],
+    sidelong: Vec<(usize, f32)>,
     split: Vec<Option<usize>>,
     free: Vec<bool>,
     at: Names,
@@ -135,11 +138,12 @@ impl Puppet {
         Self {
             tongue: Tongue::new(id),
             mimic,
-            gains: GAINS.iter().map(|&(name, gain, _)| (id(name), gain)).collect(),
+            gains: GAINS.iter().filter(|(_, gain, _)| *gain > 1.0).map(|&(name, gain, _)| (id(name), gain)).collect(),
             most: shapes.iter().map(|s| GAINS.iter().find(|(name, ..)| name == s).map_or(MOST, |(_, _, most)| *most)).collect(),
             mouth: MOUTH.iter().map(|name| id(name)).collect(),
             awake: [0.0; 2],
             skew: [0.0; 5],
+            sidelong: SIDELONG.iter().map(|&(name, share)| (id(name), share)).collect(),
             scowl: ["browDownL", "browDownR"].map(id),
             gaps: GAPS.iter().map(|&(name, gain)| (id(name), gain)).collect(),
             split,
@@ -208,7 +212,7 @@ impl Puppet {
         let slow = |noise: Noise| noise.thick(dim);
         let moved: [f32; 8] = std::array::from_fn(|i| now[i] - calm[i]);
 
-        let mut goal = self.mimic.read(reader, person, marks, Vec2::new(BROAD as f32, TALL as f32), dim, dt);
+        let mut goal = self.mimic.read(reader, person, marks, hands, Vec2::new(BROAD as f32, TALL as f32), dim, dt);
         let least = self.scowl.map(|shape| goal[shape][0]).into_iter().fold(f32::MAX, f32::min);
         for shape in self.scowl {
             goal[shape].iter_mut().for_each(|v| *v += (least - *v) * PAIRED);
@@ -218,7 +222,7 @@ impl Puppet {
         }
         goal.as_flattened_mut().iter_mut().for_each(|v| *v *= LOUD);
         let shown = reader.shown(marks, hands, DVec2::new(BROAD as f64, TALL as f64), BORDER) as f32;
-        let [lips, shown] = self.lips.next(&[open.lips, shown], dt * dim)[..] else { unreachable!() };
+        let [lips, shown] = self.lips.next(&[open.lips, shown], &[dt * dim; 2])[..] else { unreachable!() };
         for &shape in &self.mouth {
             goal[shape].iter_mut().for_each(|v| *v *= shown);
         }
@@ -226,6 +230,10 @@ impl Puppet {
         let middle = |list: &[Sides], shape: usize| list[shape][0].midpoint(list[shape][1]);
         goal[self.at.jaw] = [middle(&goal, self.at.jaw); 2];
         goal[self.at.shift] = [middle(&goal, self.at.shift); 2];
+        let askew = smoothstep(goal[self.at.shift][0].abs(), ASKEW[0], ASKEW[1]);
+        for &(shape, share) in &self.sidelong {
+            goal[shape].iter_mut().for_each(|v| *v *= 1.0 - askew * share);
+        }
         let parted = PARTED + self.gaps.iter().map(|&(shape, gain)| middle(&goal, shape) * gain).sum::<f32>();
         let wanted = SEALED + smoothstep(lips, 0.3, 1.6) * (lips.max(0.0) * 0.95 - SEALED);
         let excess = parted - wanted;

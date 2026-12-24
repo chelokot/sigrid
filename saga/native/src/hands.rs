@@ -1,4 +1,4 @@
-use crate::{face::{CENTRE, FOCAL}, net::{Crop, Engine, Image, Net}};
+use crate::{body::Aim, face::{CENTRE, FOCAL}, net::{Crop, Engine, Image, Net}};
 use anyhow::Result;
 use glam::{Vec2, Vec3};
 use ort::value::TensorRef;
@@ -10,9 +10,19 @@ const WIDE: usize = 640;
 const HIGH: usize = 384;
 const BAR: f32 = 12.0;
 const SURE: f32 = 0.35;
-const VISIBLE: usize = 12;
+const VISIBLE: usize = 7;
 const APART: f32 = 0.5;
 const STRAY: f32 = 130.0;
+const ASTRAY: f32 = 1.0;
+const TINY: f32 = 0.15;
+const TAKEN: f32 = 0.5;
+const KEPT: f32 = 0.2;
+const SAME: f32 = 0.25;
+const ATOP: f32 = 0.18;
+const FAMILIAR: f32 = 0.5;
+const PATIENCE: usize = 4;
+const GROWTH: f32 = 1.15;
+const FORESIGHT: f32 = 0.7;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Hand {
@@ -80,19 +90,26 @@ pub struct Watcher {
     net: Net,
     pixels: Vec<u8>,
     areas: [Option<Area>; 2],
+    pace: [Vec2; 2],
+    missed: [usize; 2],
+    seen: [bool; 2],
 }
 
 impl Watcher {
     pub fn new(engine: &Engine) -> Result<Self> {
-        Ok(Self { net: engine.open("hands16.onnx", &["pt_uv", "pt_xyz", "pt_vis", "pt_depth", "verify_logits"])?, pixels: vec![0; 2 * SIDE * SIDE * 3], areas: [None; 2] })
+        Ok(Self { net: engine.open("hands16.onnx", &["pt_uv", "pt_xyz", "pt_vis", "pt_depth", "verify_logits"])?, pixels: vec![0; 2 * SIDE * SIDE * 3], areas: [None; 2], pace: [Vec2::ZERO; 2], missed: [0; 2], seen: [false; 2] })
     }
 
     pub fn missing(&self) -> bool {
-        self.areas.iter().any(Option::is_none)
+        (0..2).any(|side| self.lost(side))
     }
 
-    pub fn offer(&mut self, mut found: [Option<Area>; 2], wrists: Option<[Vec2; 2]>) {
-        if let Some(wrists) = wrists {
+    fn lost(&self, side: usize) -> bool {
+        self.areas[side].is_none() || self.missed[side] > 0
+    }
+
+    pub fn offer(&mut self, mut found: [Option<Area>; 2], aim: Option<&Aim>) {
+        if let Some(Aim { wrists, .. }) = aim {
             let foreign = [0, 1].map(|side| found[side].is_some_and(|area| {
                 let [own, other] = [side, 1 - side].map(|k| area.centre.distance(wrists[k]));
                 own > STRAY && own > other * 1.7
@@ -105,21 +122,21 @@ impl Watcher {
             }
         }
         for side in 0..2 {
-            let taken = |area: &Area| self.areas[1 - side].is_some_and(|other| other.overlap(area) > APART);
-            if self.areas[side].is_none() {
-                self.areas[side] = found[side].filter(|area| !taken(area));
+            let taken = |area: &Area| !self.lost(1 - side) && self.areas[1 - side].is_some_and(|other| other.overlap(area) > APART);
+            if self.lost(side) && let Some(area) = found[side].filter(|area| !taken(area)) {
+                (self.areas[side], self.pace[side], self.missed[side]) = (Some(area), Vec2::ZERO, 1);
             }
         }
     }
 
     pub fn warm(&mut self, image: &Image) -> Result<()> {
         self.areas = [Some(Area { centre: CENTRE.as_vec2(), extent: SIDE as f32 }); 2];
-        self.see(image)?;
+        self.see(image, None)?;
         self.areas = [None; 2];
         Ok(())
     }
 
-    pub fn see(&mut self, image: &Image) -> Result<[Option<Hand>; 2]> {
+    pub fn see(&mut self, image: &Image, aim: Option<&Aim>) -> Result<[Option<Hand>; 2]> {
         let mut hands = [None, None];
         if self.areas.iter().all(Option::is_none) {
             return Ok(hands);
@@ -162,17 +179,31 @@ impl Watcher {
             };
             let edge = Vec2::new(image.wide as f32, image.high as f32);
             let inside = hand.flat.iter().filter(|p| p.cmpgt(Vec2::ZERO).all() && p.cmplt(edge).all()).count();
-            hands[side] = (sure > 0.5 && inside >= VISIBLE).then_some(hand);
+            let real = aim.is_none_or(|aim| hand.flat[0].distance(aim.wrists[side]) < aim.face * ASTRAY && Area::of(hand.flat.iter().copied(), 1.0).extent > aim.face * TINY);
+            hands[side] = (sure > if self.seen[side] { KEPT } else { TAKEN } && inside >= VISIBLE && real).then_some(hand);
         }
         if let [Some(left), Some(right)] = &hands {
             let areas = [left, right].map(|h| Area::of(h.flat.iter().copied(), 1.0));
+            let size = areas[0].extent.min(areas[1].extent);
             let near = left.flat.iter().zip(&right.flat).map(|(a, b)| a.distance(*b)).sum::<f32>() / JOINTS as f32;
-            if near < areas[0].extent.min(areas[1].extent) * 0.25 {
-                let worse = usize::from(left.sure > right.sure);
-                hands[worse] = None;
+            if near < size * SAME || areas[0].centre.distance(areas[1].centre) < size * ATOP {
+                let trust = |hand: &Hand, side: usize| hand.sure + if self.seen[side] { FAMILIAR } else { 0.0 };
+                let worse = usize::from(trust(left, 0) > trust(right, 1));
+                (hands[worse], self.areas[worse]) = (None, None);
             }
         }
-        self.areas = hands.each_ref().map(|hand| hand.as_ref().map(|h| Area::of(h.flat.iter().copied(), 1.25)));
+        for (side, hand) in hands.iter().enumerate() {
+            if let Some(hand) = hand {
+                let area = Area::of(hand.flat.iter().copied(), 1.25);
+                let step = self.areas[side].filter(|_| self.seen[side]).map_or(Vec2::ZERO, |last| area.centre - (last.centre - self.pace[side]));
+                (self.pace[side], self.missed[side], self.seen[side]) = (step * FORESIGHT, 0, true);
+                self.areas[side] = Some(Area { centre: area.centre + self.pace[side], extent: area.extent });
+            } else {
+                self.missed[side] += 1;
+                (self.pace[side], self.seen[side]) = (Vec2::ZERO, false);
+                self.areas[side] = self.areas[side].filter(|_| self.missed[side] <= PATIENCE).map(|area| Area { extent: area.extent * GROWTH, ..area });
+            }
+        }
         Ok(hands)
     }
 }

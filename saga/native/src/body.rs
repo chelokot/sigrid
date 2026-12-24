@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 const SIDE: usize = 288;
 const AREA: ([f32; 2], f32) = ([650.0, 650.0], 970.0);
 const JOINTS: usize = 70;
-const FACE: f32 = 0.125;
-const NECK: f32 = 0.20;
+const FACE: f32 = 0.34;
+const NECK: f32 = 0.22;
+const CLOSE: f32 = 0.25;
 
 #[derive(Serialize, Deserialize)]
 pub struct Body {
@@ -18,15 +19,21 @@ pub struct Body {
     pub shoulders: [Vec3; 2],
 }
 
+pub struct Aim {
+    pub wrists: [Vec2; 2],
+    pub face: f32,
+}
+
 impl Body {
-    pub fn aim(&self, marks: &Marks) -> [Vec2; 2] {
+    pub fn aim(&self, marks: &Marks) -> Aim {
         let [low, high] = marks.span().map(|p| p.as_vec2());
         let (face, scale) = ((low + high) / 2.0, (high.y - low.y) / FACE);
         let neck = (self.shoulders[0] + self.shoulders[1]) / 2.0;
-        self.wrists.map(|wrist| {
+        let wrists = self.wrists.map(|wrist| {
             let off = wrist - neck + Vec3::Y * NECK;
-            face + off.truncate() * scale / (1.0 + off.z * scale / FOCAL as f32)
-        })
+            face + off.truncate() * scale / (1.0 + off.z * scale / FOCAL as f32).max(CLOSE)
+        });
+        Aim { wrists, face: high.y - low.y }
     }
 }
 
