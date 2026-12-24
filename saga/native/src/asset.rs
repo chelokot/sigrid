@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use glam::Mat4;
 use memmap2::Mmap;
 use serde::Deserialize;
-use std::{collections::HashMap, fs::File, path::Path};
+use std::{collections::HashMap, fs::File, path::{Path, PathBuf}};
 
 #[derive(Deserialize)]
 struct Entry {
@@ -42,6 +42,7 @@ pub struct Faces {
 }
 
 pub struct Asset {
+    pub folder: PathBuf,
     arrays: HashMap<String, Entry>,
     bytes: Mmap,
     pub bones: Vec<BoneRecord>,
@@ -58,7 +59,7 @@ impl Asset {
         let faces = serde_json::from_reader(std::io::BufReader::new(File::open(folder.join("faces.json"))?))?;
         let bytes = unsafe { Mmap::map(&File::open(folder.join("sigrid.bin"))?)? };
         let Manifest { arrays, bones, moving, clips, shapes, eyes } = manifest;
-        Ok(Self { arrays, bytes, bones, moving, clips, shapes, eyes, faces })
+        Ok(Self { folder: folder.into(), arrays, bytes, bones, moving, clips, shapes, eyes, faces })
     }
 
     fn span(&self, name: &str, size: usize) -> Result<&[u8]> {

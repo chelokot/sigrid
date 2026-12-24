@@ -17,11 +17,16 @@ fn main() -> Result<()> {
     let mut signs = BufWriter::new(std::fs::File::create(out.join("signs.bin"))?);
     let mut last = None;
     let (mut touch, mut gaps) = ((0, f32::MAX), [f32::MAX; 3]);
-    for (k, moment) in take::moments(folder)?.iter().enumerate().filter(|(_, m)| m.at >= from && m.at < to) {
+    let moments = take::moments(folder)?;
+    let lesson = take::lesson(&moments);
+    for (k, moment) in moments.iter().enumerate().filter(|(_, m)| m.at < lesson || m.at >= from && m.at < to) {
         let step = last.map_or(0.033, |last| (moment.at - last) as f32).clamp(0.005, 0.1);
         last = Some(moment.at);
         let image = Image { pixels: JpegDecoder::new(ZCursor::new(&moment.picture()?)).decode().map_err(|e| anyhow!("{e:?}"))?, wide: 1280, high: 720 };
         double.follow(&moment.sight, &image, step)?;
+        if moment.at < from || moment.at >= to {
+            continue;
+        }
         let mime = double.live(step);
         let near = double.sigrid.closest();
         if near.iter().any(|&g| g < -0.001) {

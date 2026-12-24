@@ -1,19 +1,24 @@
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
-const TREND: f32 = 2.5;
 const AGREE: f32 = 0.6;
+const SENSE: f32 = 4.0;
+const EAGER: f32 = 1.6;
+const DEAF: f32 = 2.5;
 
 #[derive(Clone, Copy)]
-pub struct Pace {
-    pub calm: f32,
-    pub haste: f32,
-    pub still: f32,
+pub struct Noise {
+    pub floor: f32,
+    pub size: f32,
 }
 
-impl Pace {
-    pub fn slow(self, dim: f32) -> Self {
-        Self { calm: self.calm * dim, haste: self.haste * dim, ..self }
+impl Noise {
+    pub fn thick(self, dim: f32) -> Self {
+        Self { floor: self.floor * dim, size: self.size / dim }
+    }
+
+    fn pull(self, gap: f32, dt: f32) -> f32 {
+        share(self.floor + EAGER * (gap / self.size - DEAF).max(0.0), dt)
     }
 }
 
@@ -22,41 +27,20 @@ fn share(cutoff: f32, dt: f32) -> f32 {
 }
 
 #[derive(Clone, Copy, Default)]
-pub struct Swivel {
-    at: Option<Quat>,
-    last: Quat,
-}
-
-impl Swivel {
-    pub fn agreement(&self, turn: Quat) -> f32 {
-        if self.at.is_none() { 1.0 } else { (-(self.last.angle_between(turn) / AGREE).powi(2)).exp() }
-    }
-
-    pub fn next(&mut self, turn: Quat, pace: Pace, dt: f32) -> Quat {
-        let next = self.at.map_or(turn, |at| at.slerp(turn, share(pace.calm + pace.haste * (at.angle_between(turn) - pace.still).max(0.0), dt)).normalize());
-        (self.at, self.last) = (Some(next), turn);
-        next
-    }
-}
-
-#[derive(Clone, Copy, Default)]
 pub struct Steady {
-    at: Option<f32>,
-    last: f32,
-    speed: f32,
+    at: Option<[f32; 2]>,
+    gap: f32,
 }
 
 impl Steady {
-    pub fn next(&mut self, x: f32, pace: Pace, dt: f32) -> f32 {
-        let Some(at) = self.at else {
-            (self.at, self.last) = (Some(x), x);
-            return x;
-        };
-        self.speed += ((x - self.last) / dt - self.speed) * share(TREND, dt);
-        self.last = x;
-        let next = at + (x - at) * share(pace.calm + pace.haste * (self.speed.abs() - pace.still).max(0.0), dt);
-        self.at = Some(next);
-        next
+    pub fn next(&mut self, x: f32, noise: Noise, dt: f32) -> f32 {
+        let [near, at] = self.at.unwrap_or([x; 2]);
+        self.gap += (x - at - self.gap) * share(SENSE, dt);
+        let pull = noise.pull(self.gap.abs(), dt);
+        let near = near + (x - near) * pull;
+        let at = at + (near - at) * pull;
+        self.at = Some([near, at]);
+        at
     }
 }
 
@@ -64,8 +48,32 @@ impl Steady {
 pub struct Steady3([Steady; 3]);
 
 impl Steady3 {
-    pub fn next(&mut self, x: Vec3, pace: Pace, dt: f32) -> Vec3 {
-        Vec3::from_array(std::array::from_fn(|i| self.0[i].next(x[i], pace, dt)))
+    pub fn next(&mut self, x: Vec3, noise: [Noise; 3], dt: f32) -> Vec3 {
+        Vec3::from_array(std::array::from_fn(|i| self.0[i].next(x[i], noise[i], dt)))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Swivel {
+    at: Option<[Quat; 2]>,
+    last: Quat,
+    gap: Vec3,
+}
+
+impl Swivel {
+    pub fn agreement(&self, turn: Quat) -> f32 {
+        if self.at.is_none() { 1.0 } else { (-(self.last.angle_between(turn) / AGREE).powi(2)).exp() }
+    }
+
+    pub fn next(&mut self, turn: Quat, noise: Noise, dt: f32) -> Quat {
+        let [near, at] = self.at.unwrap_or([turn; 2]);
+        let apart = at.inverse() * turn;
+        self.gap += (if apart.w < 0.0 { -apart } else { apart }.to_scaled_axis() - self.gap) * share(SENSE, dt);
+        let pull = noise.pull(self.gap.length(), dt);
+        let near = near.slerp(turn, pull).normalize();
+        let at = at.slerp(near, pull).normalize();
+        (self.at, self.last) = (Some([near, at]), turn);
+        at
     }
 }
 
@@ -95,11 +103,11 @@ impl Spring {
 mod tests {
     use super::*;
 
-    const PACE: Pace = Pace { calm: 1.0, haste: 8.0, still: 0.3 };
+    const NOISE: Noise = Noise { floor: 0.5, size: 0.01 };
 
     fn walk(step: f32, signal: impl Fn(f32) -> f32) -> Vec<f32> {
         let mut steady = Steady::default();
-        (0..(3.0 / step) as usize).map(|k| steady.next(signal(k as f32 * step), PACE, step)).collect()
+        (0..(3.0 / step) as usize).map(|k| steady.next(signal(k as f32 * step), NOISE, step)).collect()
     }
 
     #[test]
@@ -108,10 +116,10 @@ mod tests {
             let noise = walk(step, |t| if (t / step).round() as i32 % 2 == 0 { 0.01 } else { -0.01 });
             let late = &noise[noise.len() / 2..];
             let swing = late.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
-            assert!(swing < 0.02 * 0.45, "noise passes at {step}: {swing}");
+            assert!(swing < 0.02 * 0.02, "noise passes at {step}: {swing}");
             let sweep = walk(step, |t| t.min(1.0));
             let lag = 1.0 - sweep[(1.0 / step) as usize];
-            assert!(lag < 0.09, "motion lags at {step}: {lag}");
+            assert!(lag < 0.06, "motion lags at {step}: {lag}");
         }
     }
 

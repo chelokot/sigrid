@@ -123,7 +123,7 @@ fn tell(recorder: &Recorder, name: &str, before: &mut bool, now: bool) {
 }
 
 fn think(mut double: Double, profile: &Path, recorder: &Recorder, drawn: &AtomicU32, seen: Receiver<Seen>, wishes: Receiver<Order>, out: SyncSender<Scene>) -> Result<()> {
-    let (mut last, mut mood, mut watched, mut before, mut known, mut queued) = (Instant::now(), 0, [0.0; 2], None::<Instant>, [false; 4], 0.0);
+    let (mut clock, mut mood, mut watched, mut known, mut queued) = (None::<Instant>, 0, [0.0; 2], [false; 4], 0.0);
     loop {
         let news = match seen.recv_timeout(LATE) {
             Ok(news) => Some(news),
@@ -138,12 +138,14 @@ fn think(mut double: Double, profile: &Path, recorder: &Recorder, drawn: &Atomic
                 Order::Green | Order::Quit => {}
             }
         }
-        let dt = last.elapsed().as_secs_f32().clamp(0.005, LONGEST);
-        last = Instant::now();
+        let last = Instant::now();
+        let before = clock.unwrap_or(last);
+        let now = news.as_ref().map_or(before + LATE, |news| news.taken);
+        let dt = now.saturating_duration_since(before).as_secs_f32().clamp(0.005, LONGEST);
+        clock = Some(now.max(before));
         if let Some(news) = &news {
             watched = [news.decode, news.spent];
-            let passed = before.replace(news.taken).map_or(dt, |b| (news.taken - b).as_secs_f32()).clamp(0.005, LONGEST);
-            double.follow(&news.sight, &news.image, passed)?;
+            double.follow(&news.sight, &news.image, dt)?;
             tell(recorder, "лицо", &mut known[0], news.sight.marks.is_some());
             tell(recorder, "левая рука", &mut known[1], news.sight.hands[0].is_some());
             tell(recorder, "правая рука", &mut known[2], news.sight.hands[1].is_some());

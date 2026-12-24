@@ -5,6 +5,8 @@ const APART: f32 = 1.0;
 const WORST: usize = 12;
 const SPAN: f32 = 0.5;
 const STALL: f32 = 100.0;
+const SMOOTH: [f32; 7] = [-2.0 / 21.0, 3.0 / 21.0, 6.0 / 21.0, 7.0 / 21.0, 6.0 / 21.0, 3.0 / 21.0, -2.0 / 21.0];
+const REST: usize = 21;
 
 struct Kind {
     name: &'static str,
@@ -58,6 +60,13 @@ fn jolt(steps: [f32; 4]) -> f32 {
     zigzag.max(turn - steps[0].abs().max(steps[3].abs()))
 }
 
+fn tremble(list: &[f32]) -> [f32; 2] {
+    let smooth: Vec<f32> = list.windows(SMOOTH.len()).map(|w| w.iter().zip(SMOOTH).map(|(v, share)| v * share).sum()).collect();
+    let rough = smooth.iter().zip(&list[SMOOTH.len() / 2..]).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / smooth.len() as f32;
+    let (low, high) = smooth.iter().fold((f32::MAX, f32::MIN), |(low, high), v| (low.min(*v), high.max(*v)));
+    [high - low, rough.sqrt()]
+}
+
 impl Signs {
     pub fn load(folder: &Path) -> Result<Self> {
         let names: Vec<String> = std::fs::read_to_string(folder.join("signs.txt"))?.lines().map(String::from).collect();
@@ -70,8 +79,22 @@ impl Signs {
         self.rows.iter().map(move |row| row[at])
     }
 
+    fn columns(&self, kind: &Kind) -> Vec<(usize, Option<usize>)> {
+        self.names.iter().enumerate().filter(|(_, n)| (kind.columns)(n)).map(|(i, n)| (i, (kind.alive)(n).map(|a| self.index[a]))).collect()
+    }
+
+    fn rest(&self, kind: &Kind) -> f32 {
+        let worst = self.columns(kind).into_iter().map(|(i, alive)| {
+            let mut spans: Vec<[f32; 2]> = self.rows.chunks_exact(REST).filter(|rows| alive.is_none_or(|a| rows.iter().all(|row| row[a] > 0.5))).map(|rows| tremble(&rows.iter().map(|row| row[i]).collect::<Vec<_>>())).collect();
+            spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let calm = &spans[..spans.len().div_ceil(3)];
+            calm.iter().map(|[_, rough]| rough).sum::<f32>() / calm.len().max(1) as f32
+        });
+        worst.fold(0.0, f32::max) * kind.scale
+    }
+
     fn shiver(&self, kind: &Kind) -> Vec<f32> {
-        let columns: Vec<(usize, Option<usize>)> = self.names.iter().enumerate().filter(|(_, n)| (kind.columns)(n)).map(|(i, n)| (i, (kind.alive)(n).map(|a| self.index[a]))).collect();
+        let columns = self.columns(kind);
         let mut list = vec![0.0; self.rows.len()];
         for (k, rows) in self.rows.windows(5).enumerate() {
             list[k + 2] = columns.iter().filter(|(_, alive)| alive.is_none_or(|a| rows[2][a] > 0.5)).map(|&(i, _)| jolt(std::array::from_fn(|n| rows[n + 1][i] - rows[n][i])) * kind.scale).fold(0.0, f32::max);
@@ -125,11 +148,11 @@ impl Signs {
             write!(spent, "{what} {:.0}/{:.0}  ", part(&mut list, 0.5), part(&mut list, 0.95)).unwrap();
         }
         line(format!("мс, обычно/худшие 5%: {spent}"));
-        line(format!("{:10} {:>9} {:>9} {:>9}  норма", "дрожь", "в среднем", "худшие 5%", "худший 1%"));
+        line(format!("{:10} {:>9} {:>9} {:>9} {:>9}  норма", "дрожь", "в покое", "в среднем", "худшие 5%", "худший 1%"));
         for kind in &KINDS {
             let mut list = self.shiver(kind);
             let mean = list.iter().sum::<f32>() / list.len().max(1) as f32;
-            line(format!("{:10} {:9.2} {:9.2} {:9.2}  {} {}", kind.name, mean, part(&mut list, 0.95), part(&mut list, 0.99), kind.fine, kind.unit));
+            line(format!("{:10} {:9.3} {:9.2} {:9.2} {:9.2}  {} {}", kind.name, self.rest(kind), mean, part(&mut list, 0.95), part(&mut list, 0.99), kind.fine, kind.unit));
         }
         for (name, what) in [("face", "лицо"), ("handL", "левая рука"), ("handR", "правая рука")] {
             let seen: Vec<bool> = self.column(name).map(|v| v > 0.5).collect();

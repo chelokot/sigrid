@@ -33,7 +33,7 @@ pub struct Sigrid {
     pub wind: Wind,
     pub lift: f32,
     pub clear: bool,
-    stance: Stance,
+    pub stance: Stance,
     hull: Hull,
     limbs: Vec<usize>,
     reach: Arms,

@@ -1,4 +1,4 @@
-use crate::{body::Body, contact::{FAR, Hull, region, smoothstep}, fingers::{Feel, Fingers, Grip}, hands::{Hand, JOINTS}, skeleton::Skeleton, steady::{Pace, Spring, Steady, Steady3, Swivel}};
+use crate::{body::Body, contact::{FAR, Hull, region, smoothstep}, fingers::{Feel, Fingers, Grip}, hands::{Hand, JOINTS}, skeleton::Skeleton, steady::{Noise, Spring, Steady, Steady3, Swivel}};
 use glam::{Mat3, Quat, Vec2, Vec3};
 
 const SMALLER: f32 = 0.90;
@@ -21,13 +21,14 @@ const PROOF: usize = 3;
 const FACE: Vec2 = Vec2::new(0.078, 0.115);
 const CHIN: f32 = 0.030;
 const SKIN: f32 = 0.004;
-const PLACE: Pace = Pace { calm: 1.5, haste: 11.0, still: 0.06 };
-const DEPTH: Pace = Pace { calm: 0.8, haste: 4.0, still: 0.15 };
-const TURN: Pace = Pace { calm: 1.1, haste: 5.0, still: 0.12 };
+const PLACE: Noise = Noise { floor: 0.8, size: 0.0018 };
+const DEPTH: Noise = Noise { floor: 0.5, size: 0.006 };
+const TURN: Noise = Noise { floor: 0.6, size: 0.035 };
 const SURE: [f32; 2] = [0.55, 0.97];
 const TRUST: f32 = 0.08;
-const ELBOW: Pace = Pace { calm: 0.8, haste: 1.2, still: 0.2 };
-const CONTACT: Pace = Pace { calm: 1.5, haste: 0.8, still: 0.5 };
+const ELBOW: Noise = Noise { floor: 0.5, size: 0.012 };
+const TIP: Noise = Noise { floor: 0.5, size: 0.002 };
+const CONTACT: Noise = Noise { floor: 0.8, size: 0.06 };
 
 #[derive(Clone, Copy)]
 pub struct Reach {
@@ -89,7 +90,7 @@ impl Gestures {
             if let Some(body) = body {
                 let [shoulder, elbow, wrist] = [body.shoulders[side], body.elbows[side], body.wrists[side]].map(facing);
                 let pole = (elbow - shoulder).reject_from((wrist - shoulder).normalize());
-                track.goal.elbow = track.elbow.next(pole, ELBOW, dt * 2.0);
+                track.goal.elbow = track.elbow.next(pole, [ELBOW; 3], dt * 2.0);
                 track.wrist = wrist - facing((body.shoulders[0] + body.shoulders[1]) / 2.0);
             }
             let (Some(hand), Some(eyes)) = (&hands[side], self.eyes) else {
@@ -124,16 +125,16 @@ impl Gestures {
             let touch = track.contact.next(touch, CONTACT, dt);
             let rest = nearer(KNUCKLE).max(BEHIND);
             let resting = if ahead < f32::MAX { rest + (SKIN - ahead) * touch } else { rest };
-            let ahead = track.depth.next(resting, DEPTH.slow(trust), dt) * SMALLER;
-            let aside = track.place.next(aside.extend(0.0), PLACE, dt).truncate();
+            let ahead = track.depth.next(resting, DEPTH.thick(trust), dt) * SMALLER;
+            let aside = track.place.next(aside.extend(0.0), [PLACE; 3], dt).truncate();
             track.goal.touch = touch;
             track.goal.palm_at = (aside * (1.0 - ahead / VIEW)).extend(ahead);
             track.anchor = track.goal.palm_at - track.wrist;
             let (tips, shares) = TIPS.iter().map(|&j| (solid[j] * over(j), over(j))).fold((Vec3::ZERO, 0.0), |(sum, all), (tip, share)| (sum + tip, all + share));
             if shares > 0.3 {
-                track.goal.tip = track.tip.next(palm.transpose() * (tips / shares - (solid[0] + solid[KNUCKLE]) / 2.0), DEPTH.slow(trust), dt);
+                track.goal.tip = track.tip.next(palm.transpose() * (tips / shares - (solid[0] + solid[KNUCKLE]) / 2.0), [TIP.thick(trust); 3], dt);
             }
-            track.goal.palm = Mat3::from_quat(track.turn.next(turn, TURN.slow(trust), dt));
+            track.goal.palm = Mat3::from_quat(track.turn.next(turn, TURN.thick(trust), dt));
             track.goal.grip = track.feel.follow(&solid, palm, side, trust, dt);
         }
     }
@@ -157,7 +158,7 @@ impl Track {
         if self.wrist.y < LOW {
             self.lowered += dt;
         } else if self.goal.share > 0.0 && self.absent > DOUBT {
-            self.goal.palm_at = self.place.next(self.anchor + self.wrist, PLACE, dt);
+            self.goal.palm_at = self.place.next(self.anchor + self.wrist, [PLACE; 3], dt);
         }
     }
 }

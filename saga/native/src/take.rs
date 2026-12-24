@@ -6,6 +6,7 @@ const QUEUE: usize = 240;
 const REEL: usize = 300;
 const FILM: u64 = 1_500_000_000;
 const SHELF: u64 = 3_000_000_000;
+const LESSON: f64 = 13.0;
 const SPARE: u64 = 4_000_000_000;
 
 pub enum Note {
@@ -210,16 +211,20 @@ impl Moment {
     }
 }
 
+pub fn lesson(moments: &[Moment]) -> f64 {
+    moments.iter().find(|m| m.sight.marks.is_some()).map_or(0.0, |m| m.at + LESSON)
+}
+
 pub fn moments(folder: &Path) -> Result<Vec<Moment>> {
     let (frames, sights) = (fs::read(folder.join("frames.bin"))?, fs::read(folder.join("sights.bin"))?);
-    let places: HashMap<u32, (u32, u64, u32)> = frames.chunks_exact(28).map(|r| (u32::from_le_bytes(r[..4].try_into().unwrap()), (u32::from_le_bytes(r[12..16].try_into().unwrap()), u64::from_le_bytes(r[16..24].try_into().unwrap()), u32::from_le_bytes(r[24..].try_into().unwrap())))).collect();
+    let places: HashMap<u32, (f64, u32, u64, u32)> = frames.chunks_exact(28).map(|r| (u32::from_le_bytes(r[..4].try_into().unwrap()), (f64::from_le_bytes(r[4..12].try_into().unwrap()), u32::from_le_bytes(r[12..16].try_into().unwrap()), u64::from_le_bytes(r[16..24].try_into().unwrap()), u32::from_le_bytes(r[24..].try_into().unwrap())))).collect();
     let (mut rest, mut list) = (&sights[..], vec![]);
     while rest.len() >= 16 {
-        let (id, at, length) = (u32::from_le_bytes(rest[..4].try_into()?), f64::from_le_bytes(rest[4..12].try_into()?), u32::from_le_bytes(rest[12..16].try_into()?) as usize);
+        let (id, length) = (u32::from_le_bytes(rest[..4].try_into()?), u32::from_le_bytes(rest[12..16].try_into()?) as usize);
         if rest.len() < 16 + length {
             break;
         }
-        if let Some(&(reel, offset, size)) = places.get(&id) {
+        if let Some(&(at, reel, offset, size)) = places.get(&id) {
             list.push(Moment { at, sight: bincode::deserialize(&rest[16..16 + length])?, reel: folder.join(format!("camera-{reel:04}.mjpg")), offset, length: size as usize });
         }
         rest = &rest[16 + length..];

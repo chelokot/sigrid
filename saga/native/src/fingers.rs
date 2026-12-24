@@ -1,10 +1,10 @@
-use crate::{contact::{Hull, smoothstep}, hands::JOINTS, skeleton::Skeleton, steady::{Pace, Steady, Steady3}};
+use crate::{contact::{Hull, smoothstep}, hands::JOINTS, skeleton::Skeleton, steady::{Noise, Steady, Steady3}};
 use glam::{Mat3, Quat, Vec3};
 
 const NAMES: [&str; 4] = ["index", "middle", "ring", "pinky"];
-const CURL: Pace = Pace { calm: 1.6, haste: 1.3, still: 0.8 };
-const SPREAD: Pace = Pace { calm: 1.0, haste: 1.0, still: 0.5 };
-const THUMB: Pace = Pace { calm: 1.4, haste: 1.6, still: 0.5 };
+const CURL: Noise = Noise { floor: 0.8, size: 0.035 };
+const SPREAD: Noise = Noise { floor: 0.6, size: 0.018 };
+const THUMB: Noise = Noise { floor: 0.8, size: 0.026 };
 const BENDS: [[f32; 2]; 3] = [[-0.35, 1.45], [0.03, 1.75], [0.0, 1.05]];
 const SPREADS: [[f32; 2]; 4] = [[-0.12, 0.40], [-0.17, 0.14], [-0.28, 0.10], [-0.62, 0.05]];
 const BESIDE: [f32; 3] = [0.035, 0.035, 0.05];
@@ -50,15 +50,15 @@ impl Feel {
             let turns = ways.map(across);
             let bends = [turns[0], wrap(turns[1] - turns[0]), wrap(turns[2] - turns[1])];
             for k in 0..3 {
-                grip.bends[finger][k] = self.bends[finger][k].next(bends[k].clamp(BENDS[k][0], BENDS[k][1]), CURL.slow(trust), dt);
+                grip.bends[finger][k] = self.bends[finger][k].next(bends[k].clamp(BENDS[k][0], BENDS[k][1]), CURL.thick(trust), dt);
             }
             let spread = raw.clamp(SPREADS[finger][0], SPREADS[finger][1]) * (1.0 - smoothstep(turns[0], 0.7, 1.4));
-            grip.spreads[finger] = self.spreads[finger].next(spread, SPREAD.slow(trust), dt);
+            grip.spreads[finger] = self.spreads[finger].next(spread, SPREAD.thick(trust), dt);
         }
         grip.spreads[0] = grip.spreads[0].max(grip.spreads[1] + BESIDE[0]);
         grip.spreads[2] = grip.spreads[2].min(grip.spreads[1] - BESIDE[1]);
         grip.spreads[3] = grip.spreads[3].min(grip.spreads[2] - BESIDE[2]);
-        grip.thumb = std::array::from_fn(|k| self.thumb[k].next(way(1 + k), THUMB.slow(trust), dt).normalize());
+        grip.thumb = std::array::from_fn(|k| self.thumb[k].next(way(1 + k), [THUMB.thick(trust); 3], dt).normalize());
         grip
     }
 }

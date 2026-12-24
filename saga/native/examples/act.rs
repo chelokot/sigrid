@@ -1,50 +1,52 @@
-use anyhow::Result;
-use sigrid::{asset::Asset, double::Double, face::{Anatomy, Person}, net::{Engine, Image}, screen, stage::{HIGH, Look, Stage, WIDE}, watch::Sight};
+use anyhow::{Result, anyhow, bail};
+use sigrid::{asset::Asset, double::Double, face::{Anatomy, Person}, net::{Engine, Image}, screen, stage::{HIGH, Look, Stage, WIDE}, take};
+use std::{io::Write, path::Path};
 use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
-use std::{io::{BufReader, Write}, path::Path, time::Instant};
 
-const WARM: usize = 14;
-
-fn frame(k: usize) -> Result<Image> {
-    let file = std::fs::read(format!("work/me/frames/{k:05}.jpg"))?;
-    Ok(Image { pixels: JpegDecoder::new(ZCursor::new(&file)).decode().map_err(|e| anyhow::anyhow!("{e:?}"))?, wide: 1280, high: 720 })
-}
+const WARM: f64 = 1.5;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    let [_, folder, person, out, times @ ..] = &args[..] else { bail!("act TAKE PERSON OUT TIME… | FROM-TO") };
+    let span = times.first().and_then(|t| t.split_once('-')).map(|(from, to)| Ok::<_, anyhow::Error>((from.parse::<f64>()?, to.parse::<f64>()?))).transpose()?;
+    let times: Vec<f64> = if span.is_some() { vec![] } else { times.iter().map(|t| t.parse()).collect::<Result<_, _>>()? };
     let assets = Path::new("assets");
     let asset = Asset::load(assets)?;
     let anatomy = Anatomy::load(&assets.join("mask"))?;
-    let person = Person::load(&anatomy, Path::new("work/track/person.bin"))?;
+    let person = Person::load(&anatomy, Path::new(person))?;
     let mut double = Double::new(&asset, anatomy, person, &Engine::new(Path::new("work/models/weights"), false)?)?;
     let mut stage = Stage::new(screen::open()?, &asset, &assets.join("mask"))?;
-    if std::env::var("FULL").is_ok() {
-        stage.detail(1.0, 1.0);
-    }
-    let keep: Vec<usize> = args[4..].iter().map(|k| k.parse()).collect::<Result<_, _>>()?;
-    let sights: Vec<Sight> = bincode::deserialize_from(BufReader::new(std::fs::File::open(&args[1])?))?;
-    let base: usize = args[3].parse()?;
-    let mut out = std::fs::File::create(&args[2])?;
+    let mut file = std::fs::File::create(out)?;
     let mut pixels = vec![0; (WIDE * HIGH * 4) as usize];
-    let mut spent = [0.0; 3];
-    for (k, sight) in sights.iter().enumerate() {
-        let start = Instant::now();
-        double.follow(sight, &frame(base + k)?, 0.06)?;
-        let mid = Instant::now();
-        if !keep.is_empty() && !keep.iter().any(|&n| n >= k && n < k + WARM) {
+    let (mut last, mut shown) = (f64::MIN, 0);
+    let moments = take::moments(Path::new(folder))?;
+    let lesson = take::lesson(&moments);
+    for moment in moments {
+        let (from, to) = span.unwrap_or_else(|| times.get(shown).map_or((f64::MAX, f64::MAX), |&t| (t, t)));
+        let asked = moment.at >= from - WARM && moment.at <= to + WARM;
+        if !asked && moment.at > lesson {
             continue;
         }
-        let mime = double.live(0.06);
-        spent[0] += (mid - start).as_secs_f64();
-        spent[1] += mid.elapsed().as_secs_f64();
-        if keep.contains(&k) || keep.is_empty() {
-            let start = Instant::now();
-            stage.draw(&Look::new(&double.sigrid, mime, double.framing(), 0.06));
+        let picture = moment.picture()?;
+        let image = Image { pixels: JpegDecoder::new(ZCursor::new(&picture)).decode().map_err(|e| anyhow!("{e:?}"))?, wide: WIDE as usize, high: HIGH as usize };
+        let step = ((moment.at - last) as f32).clamp(0.005, 0.1);
+        last = moment.at;
+        double.follow(&moment.sight, &image, step)?;
+        if !asked {
+            continue;
+        }
+        let mime = double.live(step);
+        let look = Look::new(&double.sigrid, mime, double.framing(), step);
+        if moment.at >= from && (span.is_none() || moment.at < to) {
+            stage.draw(&look);
             stage.picture(&mut pixels);
-            spent[2] += start.elapsed().as_secs_f64();
-            out.write_all(&pixels)?;
+            for row in 0..HIGH as usize {
+                file.write_all(&image.pixels[row * WIDE as usize * 3..(row + 1) * WIDE as usize * 3])?;
+                let line = &pixels[(HIGH as usize - 1 - row) * WIDE as usize * 4..][..WIDE as usize * 4];
+                file.write_all(&line.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>())?;
+            }
+            shown += 1;
         }
     }
-    println!("{} frames; fit {:.2} ms, live {:.2} ms, draw {:.2} ms", sights.len(), spent[0] * 1e3 / sights.len() as f64, spent[1] * 1e3 / sights.len() as f64, spent[2] * 1e3 / keep.len().max(1) as f64);
     Ok(())
 }

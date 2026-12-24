@@ -10,6 +10,7 @@ pub mod fingers;
 pub mod hands;
 pub mod keys;
 pub mod lids;
+pub mod mimic;
 pub mod motion;
 pub mod net;
 pub mod physics;

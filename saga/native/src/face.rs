@@ -14,6 +14,7 @@ const JOINTS: usize = 4;
 pub const FOCAL: f64 = 900.0;
 const DOUBT: f32 = 0.05;
 const FLIP: DMat3 = DMat3::from_cols(DVec3::X, DVec3::NEG_Y, DVec3::NEG_Z);
+const STRAY: f64 = 0.02;
 const RIDGE: f64 = 60.0;
 const TETHER: f64 = 30.0;
 
@@ -88,7 +89,7 @@ pub struct Anatomy {
     top: [f64; MUSCLES],
 }
 
-fn floats(bytes: &[u8]) -> Vec<f64> {
+pub fn floats(bytes: &[u8]) -> Vec<f64> {
     bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()) as f64).collect()
 }
 
@@ -272,7 +273,7 @@ impl Reader {
             let apart = marks.at[v] - offset[v] - (FOCAL * p.truncate() / p.z + CENTRE);
             let blur = marks.blur[v].max(0.8);
             let error = apart.length() / blur;
-            let weight = anatomy.trust[v] * if error < 2.5 { 1.0 } else { 2.5 / error } / (blur * blur);
+            let weight = anatomy.trust[v] * if marks.at[v].cmpgt(DVec2::ZERO).all() && marks.at[v].cmplt(CENTRE * 2.0).all() { 1.0 } else { STRAY } * if error < 2.5 { 1.0 } else { 2.5 / error } / (blur * blur);
             let slopes = [DVec3::new(FOCAL / p.z, 0.0, -FOCAL * p.x / (p.z * p.z)), DVec3::new(0.0, FOCAL / p.z, -FOCAL * p.y / (p.z * p.z))];
             visit(v, apart, weight.sqrt(), slopes, arm);
         }
@@ -387,6 +388,13 @@ impl Reader {
                 }
             }
         });
+    }
+
+    pub fn drift(&self, person: &Person, marks: &Marks, mark: usize) -> (DVec2, [DVec3; 2], f64) {
+        let at = self.turn * (person.base[mark] - person.joints[1]) + self.place.unwrap();
+        let scale = at.z / FOCAL * 1000.0;
+        let gap = (marks.at[mark] - person.offset[mark] - (FOCAL * at.truncate() / at.z + CENTRE)) * scale;
+        (gap, [DVec3::new(1.0, 0.0, -at.x / at.z), DVec3::new(0.0, 1.0, -at.y / at.z)].map(|axis| self.turn.transpose() * axis), scale)
     }
 
     pub fn openings(&self, person: &Person, marks: &Marks) -> Openings {

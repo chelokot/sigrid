@@ -1,4 +1,4 @@
-use crate::{arms::Gestures, asset::Asset, contact::smoothstep, face::{Anatomy, CENTRE, FOCAL, Marks, Person, Reader}, lids::Lids, net::{Engine, Image}, puppet::{Mime, Puppet}, sigrid::Sigrid, stage::Framing, watch::Sight};
+use crate::{arms::Gestures, asset::Asset, contact::smoothstep, face::{Anatomy, CENTRE, FOCAL, Marks, Person, Reader}, lids::Lids, mimic::Mimic, net::{Engine, Image}, puppet::{Mime, Puppet}, sigrid::Sigrid, stage::Framing, watch::Sight};
 use anyhow::Result;
 use glam::{Quat, Vec3};
 use std::{sync::Arc, thread::JoinHandle};
@@ -31,8 +31,9 @@ pub struct Double {
 
 impl Double {
     pub fn new(asset: &Asset, anatomy: Anatomy, person: Person, engine: &Engine) -> Result<Self> {
-        let puppet = Puppet::new(&asset.shapes, &anatomy);
+        let puppet = Puppet::new(&asset.shapes, Mimic::load(&asset.folder.join("mask"), &asset.shapes)?);
         let mut sigrid = Sigrid::new(asset)?;
+        sigrid.stance.soothe();
         sigrid.lift = GROUND;
         sigrid.settle(SPOT[0], SPOT[1], SPOT[2]);
         for _ in 0..90 {

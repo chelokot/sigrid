@@ -1,40 +1,51 @@
-use anyhow::Result;
-use sigrid::{asset::Asset, double::Double, face::{Anatomy, Person}, net::{Engine, Image}, watch::Sight};
-use std::{io::{BufReader, Write}, path::Path};
+use anyhow::{Result, anyhow};
+use sigrid::{asset::Asset, double::Double, face::{Anatomy, Person}, net::{Engine, Image}, stage::{HIGH, WIDE}, take};
+use std::{io::Write, path::Path};
 use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let (base, step): (usize, f32) = (args[2].parse()?, args[3].parse()?);
     let assets = Path::new("assets");
     let asset = Asset::load(assets)?;
     let anatomy = Anatomy::load(&assets.join("mask"))?;
-    let person = Person::load(&anatomy, Path::new("work/track/person.bin"))?;
+    let person = Person::load(&anatomy, Path::new(&args[2]))?;
     let mut double = Double::new(&asset, anatomy, person, &Engine::new(Path::new("work/models/weights"), false)?)?;
-    let sights: Vec<Sight> = bincode::deserialize_from(BufReader::new(std::fs::File::open(&args[1])?))?;
-    let mut out = std::io::BufWriter::new(std::fs::File::create(&args[4])?);
-    let bones = ["head", "spine_03", "hand_l", "hand_r", "thumb_03_l", "index_03_l", "middle_03_l", "ring_03_l", "pinky_03_l", "thumb_03_r", "index_03_r", "middle_03_r", "ring_03_r", "pinky_03_r"].map(|name| double.sigrid.skeleton.id(name));
-    let (skip, most): (usize, usize) = (args[5].parse()?, args[6].parse()?);
-    for (k, sight) in sights.iter().enumerate().skip(skip).take(most) {
-        let file = std::fs::read(format!("work/me/frames/{:05}.jpg", base + k))?;
-        let image = Image { pixels: JpegDecoder::new(ZCursor::new(&file)).decode().map_err(|e| anyhow::anyhow!("{e:?}"))?, wide: 1280, high: 720 };
-        double.follow(sight, &image, step)?;
-        let mime = double.live(step);
-        let pose = &mime.pose;
-        let mut row = vec![pose.sway, pose.nod, pose.lean, pose.aside, pose.ahead, mime.yaw, double.framing().zoom, mime.eyes[0][0], mime.eyes[0][1], pose.reaches[0].share, pose.reaches[1].share];
-        row.extend(bones.iter().flat_map(|&b| double.sigrid.skeleton.bones[b].world.to_cols_array()));
-        row.extend(double.reader.weights.iter().map(|&w| w as f32));
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3])?);
+    let mut last = f64::MIN;
+    for moment in take::moments(Path::new(&args[1]))? {
+        let picture = moment.picture()?;
+        let image = Image { pixels: JpegDecoder::new(ZCursor::new(&picture)).decode().map_err(|e| anyhow!("{e:?}"))?, wide: WIDE as usize, high: HIGH as usize };
+        let step = ((moment.at - last) as f32).clamp(0.005, 0.1);
+        last = moment.at;
+        double.follow(&moment.sight, &image, step)?;
+        let mut row = vec![moment.at as f32, f32::from(u8::from(moment.sight.marks.is_some()))];
+        let turn = double.reader.facing();
+        row.extend(turn.to_cols_array().map(|v| v as f32));
+        row.extend(double.reader.eyes(&double.person).unwrap_or_default().to_array().map(|v| v as f32));
+        row.extend(double.reader.place.unwrap_or_default().to_array().map(|v| v as f32));
         row.extend(double.reader.gaze.as_flattened().iter().map(|&g| g as f32));
-        row.push(sight.marks.as_ref().map_or(1.0, |marks| marks.haze()));
-        row.extend(double.sigrid.closest());
-        row.extend(double.sigrid.fingers());
-        row.push(f32::from(u8::from(double.sigrid.clear)));
-        row.extend(mime.place.to_array());
-        row.extend(mime.sides.as_flattened());
+        row.extend(double.puppet.opened);
+        row.extend(double.reader.weights.map(|w| w as f32));
+        match &moment.sight.marks {
+            Some(marks) => {
+                row.extend(marks.at.iter().flat_map(|p| [p.x as f32, p.y as f32]));
+                row.extend(marks.blur.iter().map(|&b| b as f32));
+            }
+            None => row.extend([0.0; 729 * 3]),
+        }
+        for hand in &moment.sight.hands {
+            match hand {
+                Some(hand) => {
+                    row.extend([hand.sure, hand.depth]);
+                    row.extend(hand.flat.iter().flat_map(|p| p.to_array()));
+                    row.extend(hand.solid.iter().flat_map(|p| p.to_array()));
+                }
+                None => row.extend([0.0; 2 + 21 * 5]),
+            }
+        }
         for value in row {
             out.write_all(&value.to_le_bytes())?;
         }
     }
-    println!("{} {}", sights.len(), asset.shapes.join(","));
     Ok(())
 }
