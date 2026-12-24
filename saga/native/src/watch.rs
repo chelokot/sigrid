@@ -1,15 +1,17 @@
-use crate::{body::{self, Aim, Body}, face::{self, Marks}, hands::{self, Area, Hand}, net::{Engine, Image}};
+use crate::{body::{self, Aim, Body}, face::{self, Marks}, hands::{self, Area, Hand}, net::{Engine, Image}, things::{self, Thing}};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{sync::{Arc, mpsc::{Receiver, SyncSender, sync_channel}}, thread};
 
 const WARM: usize = 2;
+const GLANCE: usize = 6;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Sight {
     pub marks: Option<Marks>,
     pub body: Option<Body>,
     pub hands: [Option<Hand>; 2],
+    pub things: Option<Vec<Thing>>,
 }
 
 struct Worker<T> {
@@ -28,6 +30,10 @@ impl<T: Send + 'static> Worker<T> {
         self.ask.send(image.clone()).unwrap();
     }
 
+    fn ready(&self) -> Result<Option<T>> {
+        self.answer.try_recv().ok().transpose()
+    }
+
     fn finish(&self) -> Result<T> {
         self.answer.recv()?
     }
@@ -37,6 +43,8 @@ pub struct Watch {
     face: Worker<Option<Marks>>,
     body: Worker<Body>,
     finder: Worker<[Option<Area>; 2]>,
+    things: Worker<Vec<Thing>>,
+    asked: bool,
     hands: hands::Watcher,
     aim: Option<Aim>,
     count: usize,
@@ -45,10 +53,18 @@ pub struct Watch {
 impl Watch {
     pub fn new(engine: &Engine) -> Result<Self> {
         let (mut face, mut body, mut finder) = (face::Watcher::new(engine)?, body::Watcher::new(engine)?, hands::Finder::new(engine)?);
+        let (aside, mut things) = (engine.clone(), None);
         let mut watch = Self {
             face: Worker::new(move |image| face.see(image)),
             body: Worker::new(move |image| body.see(image)),
             finder: Worker::new(move |image| finder.see(image)),
+            things: Worker::new(move |image| {
+                if things.is_none() {
+                    things = Some(things::Watcher::new(&aside)?);
+                }
+                things.as_mut().unwrap().see(image)
+            }),
+            asked: false,
             hands: hands::Watcher::new(engine)?,
             aim: None,
             count: 0,
@@ -80,7 +96,13 @@ impl Watch {
         let marks = self.face.finish();
         let body = trunk.then(|| self.body.finish()).transpose();
         let found = seek.then(|| self.finder.finish()).transpose();
-        let sight = Sight { marks: marks?, body: body?, hands: hands? };
+        let things = if self.asked { self.things.ready()? } else { None };
+        self.asked &= things.is_none();
+        if !self.asked && self.count % GLANCE == 0 {
+            self.things.start(image);
+            self.asked = true;
+        }
+        let sight = Sight { marks: marks?, body: body?, hands: hands?, things };
         if let (Some(body), Some(marks)) = (&sight.body, &sight.marks) {
             self.aim = Some(body.aim(marks));
         }

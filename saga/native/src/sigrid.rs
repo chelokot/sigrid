@@ -1,6 +1,6 @@
-use crate::{arms::{Arms, Reach}, asset::Asset, cape::Cape, contact::{Arm, FAR, Hull, Veil, region}, motion::Stance, physics::{Chain, Strand, Wind}, skeleton::Skeleton};
+use crate::{arms::{Arms, Reach}, asset::Asset, cape::Cape, contact::{Arm, FAR, Hull, Veil, region}, loot::Loot, motion::Stance, physics::{Chain, Strand, Wind}, skeleton::Skeleton};
 use anyhow::Result;
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 
 const SOLE: f32 = 0.012;
 const SINK: f32 = 0.070;
@@ -56,7 +56,7 @@ impl Sigrid {
             wind: Wind { base: Vec3::new(0.7, 0.0, -0.35), gust: 0.4, time: 0.0 },
             lift: 0.0,
             clear: true,
-            reach: Arms::new(&hull, &skeleton),
+            reach: Arms::new(&hull, &skeleton, Loot::load(&asset.folder.join("mask"))?.grasp()),
             eyes: (Vec3::from_slice(&asset.eyes[0]) + Vec3::from_slice(&asset.eyes[1])) / 2.0,
             limbs: hull.probes(region::ARM[0] | region::ARM[1] | region::HAND[0] | region::HAND[1]),
             arms: [Arm::new(&hull, &skeleton, 1, &[region::CORE]), Arm::new(&hull, &skeleton, 0, &[region::CORE, region::ARM[1] | region::HAND[1]])],
@@ -158,6 +158,14 @@ impl Sigrid {
             _ => [head, trunk.min(touch.gap)],
         });
         [head, trunk, touches(region::HAND[0], region::ARM[1] | region::HAND[1]).map(|touch| touch.gap).fold(FAR, f32::min)]
+    }
+
+    pub fn held(&self, side: usize, piece: usize) -> Mat4 {
+        self.reach.held(&self.skeleton, side, piece)
+    }
+
+    pub fn gripping(&self, side: usize, held: Mat3) -> Mat3 {
+        self.reach.gripping(side, held)
     }
 
     pub fn fingers(&self, reaches: &[Reach; 2]) -> [f32; 2] {

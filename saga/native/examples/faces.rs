@@ -25,7 +25,7 @@ fn main() -> Result<()> {
             }
             None => reader = Reader::default(),
         }
-        puppet.follow(&person, moment.sight.marks.as_ref().map(|marks| (&reader, marks)), &moment.sight.hands, None, step);
+        puppet.follow(&person, moment.sight.marks.as_ref().map(|marks| (&reader, marks)), &moment.sight.hands, 0.0, None, step);
         let mime = puppet.update(step);
         out.write_all(&(moment.at as f32).to_le_bytes())?;
         for v in mime.sides.as_flattened() {

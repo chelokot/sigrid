@@ -193,7 +193,7 @@ impl Puppet {
         self.yaw - near + near.signum() * (near.abs() - SLACK).max(0.0)
     }
 
-    pub fn follow(&mut self, person: &Person, seen: Option<(&Reader, &Marks)>, hands: &[Option<Hand>; 2], lids: Option<Sides>, dt: f32) {
+    pub fn follow(&mut self, person: &Person, seen: Option<(&Reader, &Marks)>, hands: &[Option<Hand>; 2], hidden: f32, lids: Option<Sides>, dt: f32) {
         let Some((reader, marks)) = seen else {
             self.absent += dt;
             return;
@@ -221,7 +221,7 @@ impl Puppet {
             goal[shape].iter_mut().for_each(|v| *v *= gain * v.powi(2) / (v.powi(2) + (KNEE * (gain - 1.0)).powi(2)));
         }
         goal.as_flattened_mut().iter_mut().for_each(|v| *v *= LOUD);
-        let shown = reader.shown(marks, hands, DVec2::new(BROAD as f64, TALL as f64), BORDER) as f32;
+        let shown = reader.shown(marks, hands, DVec2::new(BROAD as f64, TALL as f64), BORDER) as f32 * (1.0 - hidden);
         let [lips, shown] = self.lips.next(&[open.lips, shown], &[dt * dim; 2])[..] else { unreachable!() };
         for &shape in &self.mouth {
             goal[shape].iter_mut().for_each(|v| *v *= shown);

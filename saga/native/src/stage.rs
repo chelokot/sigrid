@@ -1,4 +1,4 @@
-use crate::{asset::Asset, contact::smoothstep, puppet::Mime, scene::{Draw, Op, Scene}, sigrid::Sigrid};
+use crate::{asset::Asset, contact::smoothstep, loot::{FIRST, Held, Loot, Piece, SLOTS}, puppet::Mime, scene::{Draw, Op, Scene}, sigrid::Sigrid};
 use anyhow::{Context, Result};
 use glam::{EulerRot, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use glow::HasContext;
@@ -10,6 +10,7 @@ const KAPPA: f32 = 4.5 * std::f32::consts::PI / 180.0;
 const GREEN: [f32; 4] = [0.0, 0.694, 0.251, 1.0];
 const SPAN: f32 = 13.0;
 const FALL: [(&str, f32, f32); 3] = [("gold", 0.42, 0.4), ("night", 0.22, 0.4), ("storm", 1.0, 1.0)];
+const LOOT: [&str; SLOTS] = ["loot0", "loot1", "loot2", "loot3"];
 const TEXELS: i32 = 20;
 const SHOWN: f32 = 0.55;
 const CAST: f32 = 0.25;
@@ -27,6 +28,7 @@ pub struct Look {
     wind: Vec3,
     head: Mat4,
     bones: Vec<Mat4>,
+    held: Vec<Held>,
     points: Vec<Vec3>,
     normals: Vec<Vec3>,
     folds: Vec<Vec2>,
@@ -35,11 +37,12 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn new(sigrid: &Sigrid, mime: Mime, framing: Framing, dt: f32) -> Self {
+    pub fn new(sigrid: &Sigrid, held: Vec<Held>, mime: Mime, framing: Framing, dt: f32) -> Self {
         let sheet = &sigrid.cape.sheet;
         let mut bones: Vec<Mat4> = sigrid.matrices().collect();
         bones.resize((TEXELS * TEXELS / 4) as usize, Mat4::IDENTITY);
-        Self { mime, framing, dt, wind: sigrid.wind.base, head: sigrid.head(), bones, points: sheet.points.clone(), normals: sheet.normals.clone(), folds: sheet.folds.clone(), rim: sheet.rim.clone(), rim_normals: sheet.rim_normals.clone() }
+        bones[FIRST..].iter_mut().zip(&held).for_each(|(bone, held)| *bone = held.at);
+        Self { held, mime, framing, dt, wind: sigrid.wind.base, head: sigrid.head(), bones, points: sheet.points.clone(), normals: sheet.normals.clone(), folds: sheet.folds.clone(), rim: sheet.rim.clone(), rim_normals: sheet.rim_normals.clone() }
     }
 }
 
@@ -56,6 +59,7 @@ struct Snow {
 pub struct Stage {
     pub gl: glow::Context,
     scene: Scene,
+    loot: HashMap<String, Piece>,
     eyes: [Vec4; 2],
     bones: glow::Texture,
     buffers: HashMap<(&'static str, &'static str), glow::Buffer>,
@@ -78,7 +82,8 @@ fn draws(ops: &[Op]) -> impl Iterator<Item = &Draw> {
 
 impl Stage {
     pub fn new(gl: glow::Context, asset: &Asset, folder: &Path) -> Result<Self> {
-        let scene = Scene::load(&gl, folder)?;
+        let loot = Loot::load(folder)?;
+        let scene = Scene::load(&gl, folder, &loot)?;
         let list = || draws(&scene.moods[0].1);
         let find = |what: &str| list().filter(|d| d.what == what).last().with_context(|| format!("no draw {what}"));
         let uniform = |what: &str, name: &str| -> Result<Vec<f32>> { Ok(find(what)?.uniforms.iter().find(|u| u.name == name).with_context(|| format!("no uniform {name}"))?.value.clone()) };
@@ -102,6 +107,7 @@ impl Stage {
             mood: 0,
             green: false,
             scene,
+            loot: loot.pieces().clone(),
             gl,
         };
         stage.detail(SHOWN, CAST);
@@ -145,7 +151,7 @@ impl Stage {
     }
 
     pub fn draw(&mut self, look: &Look) {
-        let Look { mime, framing, dt, wind, head, bones, .. } = look;
+        let Look { mime, framing, dt, wind, head, bones, held, .. } = look;
         self.time += dt;
         self.drift(*wind);
         self.fill("cape0", "position", &look.points);
@@ -174,6 +180,10 @@ impl Stage {
         let key = if self.green { GREEN } else { [0.0; 4] };
         for op in &mut self.scene.moods[self.mood].1 {
             let Op::Draw(draw) = op else { continue };
+            if let Some(slot) = (0..SLOTS).find(|slot| draw.what == LOOT[*slot]) {
+                let (first, count) = held.get(slot).map_or((0, 0), |held| (self.loot[&held.name].first, self.loot[&held.name].count));
+                draw.choose(first, count);
+            }
             let eye = match draw.what.as_str() { "eye0" => Some(0), "eye1" => Some(1), _ => None };
             for uniform in &mut draw.uniforms {
                 let value = &mut uniform.value;

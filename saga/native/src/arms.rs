@@ -1,5 +1,5 @@
-use crate::{body::Body, contact::{FAR, Hull, region, smoothstep}, fingers::{Feel, Fingers, Grip}, hands::{Hand, JOINTS}, skeleton::Skeleton, steady::{Noise, Spring, Steady, Steady3, Swivel}};
-use glam::{Mat3, Quat, Vec2, Vec3};
+use crate::{body::Body, contact::{FAR, Hull, region, smoothstep}, fingers::{Feel, Fingers, Grip}, hands::{Hand, JOINTS}, loot::Grasp, skeleton::Skeleton, steady::{Noise, Spring, Steady, Steady3, Swivel}};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 
 const SMALLER: f32 = 0.90;
 const VIEW: f32 = 1.75;
@@ -30,6 +30,10 @@ const ELBOW: Noise = Noise { floor: 0.5, size: 0.012 };
 const WAIST: f32 = 1.05;
 const LANES: usize = 8;
 const FAINT: f32 = 0.001;
+const TILTS: [f32; 2] = [-1.25, 0.35];
+const ASIDE: f32 = 0.9;
+const LIPS: Vec3 = Vec3::new(0.0, -0.0635, 0.0);
+const CRUST: f32 = 0.004;
 const LAZY: f32 = 0.02;
 const LEAD: f32 = 0.020;
 const PAD: f32 = 0.010;
@@ -42,6 +46,13 @@ const FIRM: f32 = 0.7;
 const SLEEVE: f32 = 0.042;
 const CONTACT: Noise = Noise { floor: 0.8, size: 0.06 };
 
+#[derive(Clone, Copy, Default)]
+pub struct Hold {
+    pub piece: usize,
+    pub share: f32,
+    pub sip: f32,
+}
+
 #[derive(Clone, Copy)]
 pub struct Reach {
     pub share: f32,
@@ -52,11 +63,18 @@ pub struct Reach {
     shares: [f32; 6],
     grip: Grip,
     pub touch: f32,
+    pub hold: Hold,
 }
 
 impl Default for Reach {
     fn default() -> Self {
-        Self { share: 0.0, palm_at: Vec3::ZERO, elbow: Vec3::NEG_Y, palm: Mat3::IDENTITY, mark: Vec3::ZERO, shares: [0.0; 6], grip: Grip::default(), touch: 0.0 }
+        Self { share: 0.0, palm_at: Vec3::ZERO, elbow: Vec3::NEG_Y, palm: Mat3::IDENTITY, mark: Vec3::ZERO, shares: [0.0; 6], grip: Grip::default(), touch: 0.0, hold: Hold::default() }
+    }
+}
+
+impl Reach {
+    pub fn holding(palm_at: Vec3, palm: Mat3, hold: Hold) -> Self {
+        Self { share: 1.0, palm_at, palm, hold, ..Self::default() }
     }
 }
 
@@ -156,9 +174,12 @@ impl Gestures {
         }
     }
 
-    pub fn update(&mut self, dt: f32) -> [Reach; 2] {
+    pub fn update(&mut self, holds: [Hold; 2], dt: f32) -> [Reach; 2] {
+        let mut holds = holds.into_iter();
         self.tracks.each_mut().map(|track| {
-            let up = track.goal.palm_at != Vec3::ZERO && track.lowered < DOUBT && track.absent < HOLD;
+            track.goal.hold = holds.next().unwrap();
+            let firm = track.goal.hold.share > 0.5;
+            let up = track.goal.palm_at != Vec3::ZERO && (firm || track.lowered < DOUBT && track.absent < HOLD);
             if track.goal.share == 0.0 {
                 track.spring = Spring::rest(track.goal.palm_at);
             }
@@ -215,6 +236,8 @@ impl Berth {
 
 pub struct Arms {
     limbs: [Limb; 2],
+    grasp: Grasp,
+    seats: [Mat4; 2],
     face: Shell,
     trunk: Shell,
     berths: [Berth; 2],
@@ -294,7 +317,7 @@ fn basis(along: Vec3, hinge: Vec3) -> Mat3 {
 }
 
 impl Arms {
-    pub fn new(hull: &Hull, skeleton: &Skeleton) -> Self {
+    pub fn new(hull: &Hull, skeleton: &Skeleton, grasp: Grasp) -> Self {
         let limbs = [0, 1].map(|number| {
             let side = ["l", "r"][number];
             let id = |name: &str| skeleton.id(&format!("{name}_{side}"));
@@ -313,7 +336,8 @@ impl Arms {
             }
         });
         let berths = [Berth::new(hull, skeleton, "spine_03", region::TRUNK, WAIST, PALM[0]), Berth::new(hull, skeleton, "head", region::HEAD, 0.0, PALM[1])];
-        Self { limbs, berths, face: Shell::new(hull, skeleton, "head", region::HEAD), trunk: Shell::new(hull, skeleton, "spine_03", region::TRUNK) }
+        let seats = [0, 1].map(|side| grasp.grip.seat(side, skeleton.bones[limbs[side].bones[2]].rest.w_axis.truncate().midpoint(skeleton.bones[limbs[side].knuckle].rest.w_axis.truncate())));
+        Self { limbs, grasp, seats, berths, face: Shell::new(hull, skeleton, "head", region::HEAD), trunk: Shell::new(hull, skeleton, "spine_03", region::TRUNK) }
     }
 
     pub fn tightest(&self, skeleton: &Skeleton, reaches: &[Reach; 2]) -> [f32; 2] {
@@ -322,11 +346,12 @@ impl Arms {
     }
 
     pub fn reach(&self, skeleton: &mut Skeleton, eyes: Vec3, scene: Quat, reaches: &[Reach; 2]) {
-        for (limb, reach) in self.limbs.iter().zip(reaches) {
+        for (side, (limb, reach)) in self.limbs.iter().zip(reaches).enumerate() {
             if reach.share > 0.0 {
-                let touch = smoothstep(reach.touch, 0.0, FIRM);
+                let touch = smoothstep(reach.touch, 0.0, FIRM) * (1.0 - reach.hold.share);
                 let palm = Mat3::from_quat(scene) * reach.palm;
                 let at = eyes + scene * reach.palm_at;
+                let (palm, at) = if reach.hold.share > 0.0 { self.lift(skeleton, side, palm, at, eyes, scene, reach.hold) } else { (palm, at) };
                 let calm: Vec<Quat> = limb.all().map(|b| skeleton.bones[b].turn).collect();
                 limb.reach(skeleton, None, at, scene, palm, reach);
                 let touching = limb.touching(skeleton, &reach.shares);
@@ -337,9 +362,43 @@ impl Arms {
                 let (swing, tip) = (Quat::IDENTITY.slerp(swing, touch), tip + ahead * out * touch);
                 let at = self.berths.iter().fold(tip - swing * hang, |at, berth| at.lerp(berth.clear(skeleton, at), 1.0 - touch));
                 limb.reach(skeleton, Some(&self.trunk), at, scene, Mat3::from_quat(swing) * palm, reach);
+                if reach.hold.share > 0.0 {
+                    limb.fingers.hold(skeleton, &self.grasp.grip, reach.hold.share);
+                }
                 limb.settle(skeleton, &calm, reach.share);
             }
         }
+    }
+
+    pub fn gripping(&self, side: usize, held: Mat3) -> Mat3 {
+        held * Mat3::from_mat4(self.seats[side]).transpose() * self.limbs[side].home[2]
+    }
+
+    fn lift(&self, skeleton: &Skeleton, side: usize, palm: Mat3, at: Vec3, eyes: Vec3, scene: Quat, hold: Hold) -> (Mat3, Vec3) {
+        let (limb, seat, piece) = (&self.limbs[side], self.seats[side], &self.grasp.pieces[hold.piece]);
+        let seated = Mat3::from_mat4(seat);
+        let seen = Mat3::from_quat(scene.inverse()) * palm * limb.home[2].transpose() * seated;
+        let way = [-1.0, 1.0][side];
+        let back = seen.y_axis.z.atan2(seen.y_axis.y.max(0.0)).clamp(TILTS[0], TILTS[1]);
+        let turn = seen.x_axis.z.atan2(way * seen.x_axis.x).clamp(-ASIDE, ASIDE);
+        let level = Mat3::from_rotation_y(-way * turn) * Mat3::from_diagonal(Vec3::new(way, 1.0, way));
+        let held = Mat3::from_quat(scene) * Mat3::from_rotation_x(back) * level;
+        let own = |point: Vec3| held * self.grasp.turned(hold.piece, side, point);
+        let rest = |bone: usize| skeleton.bones[bone].rest.w_axis.truncate();
+        let arm = held * seated.transpose() * (seat.w_axis.truncate() - rest(limb.bones[2]).midpoint(rest(limb.knuckle)));
+        let ahead = scene * Vec3::Z;
+        let out = |shell: &Shell, point: Vec3, room: f32| shell.way_out(skeleton, point, room, ahead).unwrap_or(0.0);
+        let lips = eyes + scene * LIPS;
+        let lips = lips + ahead * out(&self.face, lips, PAD);
+        let at = at.lerp(lips - own(piece.mouth) - arm, hold.sip);
+        let far = piece.feel.iter().map(|&point| at + arm + own(point)).flat_map(|point| [&self.face, &self.trunk].map(|shell| out(shell, point, CRUST)));
+        let at = at + ahead * far.fold(0.0, f32::max);
+        (Mat3::from_quat(Quat::from_mat3(&palm).slerp(Quat::from_mat3(&self.gripping(side, held)), hold.share)), at)
+    }
+
+    pub fn held(&self, skeleton: &Skeleton, side: usize, piece: usize) -> Mat4 {
+        let hand = &skeleton.bones[self.limbs[side].bones[2]];
+        hand.world * hand.inverse * self.seats[side] * Mat4::from_mat3(self.grasp.turn(piece, side))
     }
 
     fn part(&self, skeleton: &Skeleton, limb: &Limb, touching: Vec3, tip: Vec3, ahead: Vec3) -> (Quat, f32) {

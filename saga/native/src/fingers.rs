@@ -1,4 +1,4 @@
-use crate::{contact::{Hull, smoothstep}, hands::JOINTS, skeleton::Skeleton, steady::{Noise, Steady, Steady3}};
+use crate::{contact::{Hull, smoothstep}, hands::JOINTS, loot, skeleton::Skeleton, steady::{Noise, Steady, Steady3}};
 use glam::{FloatExt, Mat3, Quat, Vec3};
 
 const NAMES: [&str; 4] = ["index", "middle", "ring", "pinky"];
@@ -132,6 +132,17 @@ impl Fingers {
         let sizes = all.map(|bones| bones.map(|b| hull.girth(skeleton, b)));
         let tips = all.map(|bones| hull.reach(skeleton, bones[2]));
         Self { hand: skeleton.id(&format!("hand_{letter}")), side, long, thumb, home, rest, tips, radii: sizes }
+    }
+
+    pub fn hold(&self, skeleton: &mut Skeleton, grip: &loot::Grip, share: f32) {
+        for (finger, bones) in ["thumb"].iter().chain(&NAMES).zip([&self.thumb].into_iter().chain(&self.long)) {
+            for (k, &bone) in bones.iter().enumerate() {
+                let rest = Quat::from_mat4(&skeleton.bones[bone].rest);
+                let held = skeleton.bones[bone].home.1 * rest.inverse() * grip.turn(self.side, &format!("{finger}_0{}", k + 1)) * rest;
+                skeleton.bones[bone].turn = skeleton.bones[bone].turn.slerp(held, share);
+            }
+        }
+        skeleton.refresh(self.hand);
     }
 
     pub fn all(&self) -> impl Iterator<Item = usize> + '_ {

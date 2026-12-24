@@ -160,7 +160,7 @@ fn think(mut double: Double, profile: &Path, recorder: &Recorder, drawn: &Atomic
         tell(recorder, "рука упёрлась", &mut known[3], !double.sigrid.clear);
         let (frame, delay) = news.as_ref().map_or((-1.0, 0.0), |n| (n.id as f32, since(n.taken)));
         recorder.signs(signs([recorder.now() as f32, frame, dt, delay, watched[0], watched[1], followed, lived, f32::from_bits(drawn.load(Ordering::Relaxed)), queued], &double, &mime, news.as_ref().map(|n| &n.sight)));
-        let scene = Scene { look: Look::new(&double.sigrid, mime, double.framing(), dt), taken: news.map(|n| n.taken), spent: [watched[0] + watched[1], followed, lived], note: double.lesson() };
+        let scene = Scene { look: Look::new(&double.sigrid, double.held(), mime, double.framing(), dt), taken: news.map(|n| n.taken), spent: [watched[0] + watched[1], followed, lived], note: double.lesson() };
         let ready = Instant::now();
         let sent = out.send(scene);
         queued = since(ready);

@@ -1,3 +1,4 @@
+use crate::loot::{FIRST, Loot, SLOTS, SURFACES};
 use anyhow::{Context, Result, bail};
 use glow::HasContext;
 use memmap2::Mmap;
@@ -5,6 +6,9 @@ use serde::Deserialize;
 use std::{collections::{BTreeMap, HashMap}, fs::File, path::Path};
 
 type Span = [usize; 2];
+
+const SEAM: &str = "  else if (kind == 9)";
+const COLUMNS: [(&str, i32); 5] = [("position", 3), ("normal", 3), ("uv", 2), ("edge", 1), ("material", 1)];
 
 #[derive(Deserialize)]
 struct Recording {
@@ -37,7 +41,7 @@ struct BufferRecord {
     data: Span,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct ProgramRecord {
     vertex: String,
     fragment: String,
@@ -79,7 +83,7 @@ enum OpRecord {
     Draw(Box<DrawRecord>),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct DrawRecord {
     what: String,
     target: i32,
@@ -104,14 +108,14 @@ struct DrawRecord {
     offset: Option<[f32; 2]>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct UniformRecord {
     #[serde(rename = "type")]
     kind: u32,
     value: Vec<f32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 enum AttributeRecord {
     Bound { name: String, at: u32, buffer: usize, size: i32, #[serde(rename = "type")] kind: u32, normalized: bool, integer: bool, stride: i32, offset: i32, divisor: u32 },
@@ -133,6 +137,7 @@ pub struct Draw {
     textures: Vec<(u32, glow::Texture)>,
     array: glow::VertexArray,
     pub buffers: HashMap<String, glow::Buffer>,
+    fixed: Vec<(u32, [f32; 4])>,
     pub instances: i32,
     pub zoomed: bool,
     record: DrawRecord,
@@ -221,7 +226,7 @@ impl Draw {
             let uniforms = record.uniforms.iter().filter_map(|(name, u)| Some(Uniform { place: gl.get_uniform_location(program, name)?, name: name.clone(), kind: u.kind, value: u.value.clone() })).collect();
             let array = gl.create_vertex_array().map_err(anyhow::Error::msg)?;
             gl.bind_vertex_array(Some(array));
-            let mut bound = HashMap::new();
+            let (mut bound, mut fixed) = (HashMap::new(), vec![]);
             for a in &record.attributes {
                 match a {
                     AttributeRecord::Bound { name, at, buffer, size, kind, normalized, integer, stride, offset, divisor } => {
@@ -231,14 +236,14 @@ impl Draw {
                         gl.vertex_attrib_divisor(*at, *divisor);
                         bound.insert(name.clone(), buffers[*buffer]);
                     }
-                    AttributeRecord::Constant { at, value: [x, y, z, w] } => gl.vertex_attrib_4_f32(*at, *x, *y, *z, *w),
+                    AttributeRecord::Constant { at, value } => fixed.push((*at, *value)),
                 }
             }
             if let Ok(index) = usize::try_from(record.index) {
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(buffers[index]));
             }
             gl.bind_vertex_array(None);
-            Ok(Self { what: record.what.clone(), target, program, uniforms, textures: used, array, buffers: bound, instances: record.instances, zoomed: false, record })
+            Ok(Self { what: record.what.clone(), target, program, uniforms, textures: used, array, buffers: bound, fixed, instances: record.instances, zoomed: false, record })
         }
     }
 
@@ -248,8 +253,15 @@ impl Draw {
         self.uniforms.iter_mut().filter(|u| u.name == "density").for_each(|u| u.value[0] = share.powf(-0.6));
     }
 
+    pub fn choose(&mut self, first: i32, count: i32) {
+        (self.record.first, self.record.count) = (first * 4, count);
+    }
+
     fn run(&self, gl: &glow::Context) {
         let r = &self.record;
+        if r.count == 0 {
+            return;
+        }
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, self.target);
             gl.viewport(r.viewport[0], r.viewport[1], r.viewport[2], r.viewport[3]);
@@ -277,6 +289,9 @@ impl Draw {
                 u.send(gl);
             }
             gl.bind_vertex_array(Some(self.array));
+            for &(at, [x, y, z, w]) in &self.fixed {
+                gl.vertex_attrib_4_f32(at, x, y, z, w);
+            }
             match (r.kind, self.instances) {
                 (0, 0) => gl.draw_arrays(r.mode, r.first, r.count),
                 (0, n) => gl.draw_arrays_instanced(r.mode, r.first, r.count, n),
@@ -305,10 +320,42 @@ impl Uniform {
     }
 }
 
+impl DrawRecord {
+    fn holding(&self, slot: usize, base: usize, programs: &HashMap<usize, usize>) -> Self {
+        let attributes = self.attributes.iter().map(|a| {
+            let AttributeRecord::Bound { name, at, .. } = a else { return a.clone() };
+            match COLUMNS.iter().position(|(column, _)| column == name) {
+                Some(k) => AttributeRecord::Bound { name: name.clone(), at: *at, buffer: base + k, size: COLUMNS[k].1, kind: glow::FLOAT, normalized: false, integer: false, stride: 0, offset: 0, divisor: 0 },
+                None => AttributeRecord::Constant { at: *at, value: if name == "skinIndex" { [(FIRST + slot) as f32, 0.0, 0.0, 0.0] } else { [1.0, 0.0, 0.0, 0.0] } },
+            }
+        });
+        Self { what: format!("loot{slot}"), attributes: attributes.collect(), program: *programs.get(&self.program).unwrap_or(&self.program), index: (base + COLUMNS.len()) as i32, first: 0, count: 0, ..self.clone() }
+    }
+}
+
+impl Recording {
+    fn lay(&mut self, base: usize) {
+        let marked: Vec<usize> = (0..self.programs.len()).filter(|&k| self.programs[k].fragment.contains(SEAM)).collect();
+        let mut programs = HashMap::new();
+        for k in marked {
+            let ProgramRecord { vertex, fragment, attributes } = self.programs[k].clone();
+            programs.insert(k, self.programs.len());
+            self.programs.push(ProgramRecord { vertex, fragment: fragment.replace(SEAM, &format!("{SURFACES}{SEAM}")), attributes });
+        }
+        for scene in &mut self.scenes {
+            scene.ops = std::mem::take(&mut scene.ops).into_iter().flat_map(|op| {
+                let held = match &op { OpRecord::Draw(record) if record.what == "gear" => (0..SLOTS).map(|slot| OpRecord::Draw(Box::new(record.holding(slot, base, &programs)))).collect(), _ => vec![] };
+                std::iter::once(op).chain(held)
+            }).collect();
+        }
+    }
+}
+
 impl Scene {
-    pub fn load(gl: &glow::Context, folder: &Path) -> Result<Self> {
-        let recording: Recording = serde_json::from_reader(std::io::BufReader::new(File::open(folder.join("scene.json"))?))?;
+    pub fn load(gl: &glow::Context, folder: &Path, loot: &Loot) -> Result<Self> {
+        let mut recording: Recording = serde_json::from_reader(std::io::BufReader::new(File::open(folder.join("scene.json"))?))?;
         let bytes = unsafe { Mmap::map(&File::open(folder.join("scene.bin"))?)? };
+        recording.lay(recording.buffers.len());
         unsafe {
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
             gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
@@ -319,6 +366,12 @@ impl Scene {
                 let buffer = gl.create_buffer().map_err(anyhow::Error::msg)?;
                 gl.bind_buffer(b.target, Some(buffer));
                 gl.buffer_data_u8_slice(b.target, &bytes[b.data[0]..b.data[0] + b.data[1]], glow::STATIC_DRAW);
+                buffers.push(buffer);
+            }
+            for (name, target) in COLUMNS.iter().map(|(name, _)| (*name, glow::ARRAY_BUFFER)).chain([("index", glow::ELEMENT_ARRAY_BUFFER)]) {
+                let buffer = gl.create_buffer().map_err(anyhow::Error::msg)?;
+                gl.bind_buffer(target, Some(buffer));
+                gl.buffer_data_u8_slice(target, loot.array(name)?, glow::STATIC_DRAW);
                 buffers.push(buffer);
             }
             let mut renderbuffers = vec![];

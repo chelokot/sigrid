@@ -36,7 +36,7 @@ fn main() -> Result<()> {
             continue;
         }
         let mime = double.live(step);
-        let look = Look::new(&double.sigrid, mime, double.framing(), step);
+        let look = Look::new(&double.sigrid, double.held(), mime, double.framing(), step);
         if moment.at >= from && (span.is_none() || moment.at < to) {
             stage.draw(&look);
             stage.picture(&mut pixels);

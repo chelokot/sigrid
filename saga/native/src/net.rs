@@ -94,16 +94,19 @@ struct Blend {
 }
 
 #[cfg(feature = "cuda")]
-fn card() -> ExecutionProviderDispatch {
-    ort::ep::CUDA::default().with_conv_max_workspace(true).with_cuda_graph(true).build()
+fn card(whole: bool) -> ExecutionProviderDispatch {
+    use ort::ep::cuda::ConvAlgorithmSearch;
+    let search = if whole { ConvAlgorithmSearch::Exhaustive } else { ConvAlgorithmSearch::Heuristic };
+    ort::ep::CUDA::default().with_conv_max_workspace(true).with_conv_algorithm_search(search).with_cuda_graph(whole).build()
 }
 
 #[cfg(not(feature = "cuda"))]
-fn card() -> ExecutionProviderDispatch {
+fn card(_: bool) -> ExecutionProviderDispatch {
     use ort::ep::webgpu::{DawnBackendType, ValidationMode, WebGPU};
     WebGPU::default().with_dawn_backend_type(DawnBackendType::Vulkan).with_validation_mode(ValidationMode::Disabled).build()
 }
 
+#[derive(Clone)]
 pub struct Engine {
     environment: Environment,
     weights: PathBuf,
@@ -120,21 +123,25 @@ impl Engine {
     }
 
     pub fn small(&self, model: &str, wanted: &'static [&'static str]) -> Result<Net> {
-        Ok(Net { session: self.load(model, false, 1)?, wanted, card: None })
+        Ok(Net { session: self.load(model, None, 1)?, wanted, card: None })
     }
 
     pub fn open(&self, model: &str, wanted: &'static [&'static str]) -> Result<Net> {
-        let session = self.load(model, self.fast, 4)?;
+        let session = self.load(model, self.fast.then_some(true), 4)?;
         let card = if self.fast && cfg!(feature = "cuda") { Some(Card { binding: session.create_binding()?, inputs: vec![] }) } else { None };
         Ok(Net { session, wanted, card })
     }
 
-    fn load(&self, model: &str, fast: bool, threads: usize) -> Result<Session> {
+    pub fn mixed(&self, model: &str, wanted: &'static [&'static str]) -> Result<Net> {
+        Ok(Net { session: self.load(model, self.fast.then_some(false), 2)?, wanted, card: None })
+    }
+
+    fn load(&self, model: &str, fast: Option<bool>, threads: usize) -> Result<Session> {
         let failed = |e: String| anyhow!("{model}: {e}");
         let builder = Session::builder(&self.environment)?.with_optimization_level(GraphOptimizationLevel::All).map_err(|e| failed(e.to_string()))?;
         let builder = builder.with_intra_op_spinning(false).map_err(|e| failed(e.to_string()))?;
-        let builder = if fast {
-            builder.with_execution_providers([card().error_on_failure()]).and_then(|b| b.with_intra_threads(1))
+        let builder = if let Some(whole) = fast {
+            builder.with_execution_providers([card(whole).error_on_failure()]).and_then(|b| b.with_intra_threads(1))
         } else {
             builder.with_intra_threads(threads)
         };
