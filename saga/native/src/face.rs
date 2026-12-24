@@ -197,7 +197,7 @@ fn dot<const N: usize>(a: &[f64; N], b: &[f64; N]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn solve(matrix: &mut [f64], sides: &mut [f64], size: usize, count: usize) {
+pub fn solve(matrix: &mut [f64], sides: &mut [f64], size: usize, count: usize) {
     for i in 0..size {
         for j in 0..=i {
             let (above, row) = matrix.split_at_mut(i * size);
@@ -244,6 +244,11 @@ pub struct Openings {
 }
 
 const COLUMNS: usize = MUSCLES + RIGID;
+
+fn covered(marks: &Marks, pairs: &[[usize; 2]], hands: &[Option<Hand>; 2], border: f64) -> f64 {
+    let middle = pairs.iter().flatten().map(|&mark| marks.at[mark]).sum::<DVec2>() / (2 * pairs.len()) as f64;
+    hands.iter().flatten().map(|hand| f64::from(hand.covers(middle.as_vec2(), border as f32))).fold(0.0, f64::max)
+}
 
 impl Reader {
     fn shape(&self, anatomy: &Anatomy, person: &Person) -> Vec<DVec3> {
@@ -407,9 +412,11 @@ impl Reader {
 
     pub fn shown(&self, marks: &Marks, hands: &[Option<Hand>; 2], size: DVec2, border: f64) -> f64 {
         let lips = || LIPS.iter().flatten().map(|&mark| marks.at[mark]);
-        let middle = lips().sum::<DVec2>() / lips().count() as f64;
-        let covered = hands.iter().flatten().map(|hand| f64::from(hand.covers(middle.as_vec2(), border as f32))).fold(0.0, f64::max);
-        lips().map(|at| at.min(size - at).min_element() / border).fold(1.0 - covered, f64::min).max(0.0)
+        lips().map(|at| at.min(size - at).min_element() / border).fold(1.0 - covered(marks, &LIPS, hands, border), f64::min).max(0.0)
+    }
+
+    pub fn veiled(&self, marks: &Marks, hands: &[Option<Hand>; 2], border: f64) -> [f32; 2] {
+        LIDS.map(|lids| covered(marks, &lids, hands, border) as f32)
     }
 
     pub fn eyes(&self, person: &Person) -> Option<DVec3> {

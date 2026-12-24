@@ -1,3 +1,4 @@
+use crate::contact::smoothstep;
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -5,6 +6,14 @@ const AGREE: f32 = 0.6;
 const SENSE: f32 = 4.0;
 const EAGER: f32 = 1.6;
 const DEAF: f32 = 2.5;
+const GUESS: f32 = 0.05;
+const FINE: f32 = 0.003;
+const BEND: f32 = 1.652;
+const LEARN: f32 = 0.02;
+const NOTICE: f32 = 6.0;
+const PLAIN: f32 = 144.0;
+const STIRRED: [f32; 2] = [0.7, 3.0];
+const SETTLE: f32 = 1.5;
 
 #[derive(Clone, Copy)]
 pub struct Noise {
@@ -41,6 +50,62 @@ impl Steady {
         let at = at + (near - at) * pull;
         self.at = Some([near, at]);
         at
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Band {
+    pub still: f32,
+    pub quick: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Strand {
+    group: usize,
+    at: [f32; 2],
+    last: [f32; 2],
+    gap: f32,
+    noise: f32,
+    stir: f32,
+}
+
+pub struct Flow {
+    bands: Vec<Band>,
+    strands: Vec<Strand>,
+    fresh: bool,
+}
+
+impl Flow {
+    pub fn new(bands: Vec<Band>, groups: impl Iterator<Item = usize>) -> Self {
+        let strand = |group| Strand { group, at: [0.0; 2], last: [0.0; 2], gap: 0.0, noise: GUESS, stir: 0.0 };
+        Self { bands, strands: groups.map(strand).collect(), fresh: true }
+    }
+
+    pub fn next(&mut self, seen: &[f32], dt: f32) -> Vec<f32> {
+        if std::mem::take(&mut self.fresh) {
+            self.strands.iter_mut().zip(seen).for_each(|(strand, &x)| (strand.at, strand.last) = ([x; 2], [x; 2]));
+        }
+        let mut crowd = vec![[0.0f32; 2]; self.bands.len()];
+        let odds: Vec<f32> = self.strands.iter_mut().zip(seen).map(|(strand, &x)| {
+            let bend = (x - 2.0 * strand.last[0] + strand.last[1]).abs() / BEND;
+            strand.last = [x, strand.last[0]];
+            strand.noise = (strand.noise * (LEARN * (bend - strand.noise).signum()).exp()).max(FINE);
+            strand.gap += (x - strand.at[1] - strand.gap) * share(NOTICE, dt);
+            let odd = (strand.gap / strand.noise).powi(2).min(PLAIN);
+            crowd[strand.group][0] += odd;
+            crowd[strand.group][1] += 1.0;
+            odd
+        }).collect();
+        self.strands.iter_mut().zip(seen).zip(odds).map(|((strand, &x), odd)| {
+            let [sum, count] = crowd[strand.group];
+            let moved = smoothstep(odd.midpoint(sum / count).sqrt(), STIRRED[0], STIRRED[1]);
+            strand.stir = moved.max(strand.stir + (moved - strand.stir) * share(SETTLE, dt));
+            let Band { still, quick } = self.bands[strand.group];
+            let pull = share(still * (quick / still).powf(strand.stir), dt);
+            strand.at[0] += (x - strand.at[0]) * pull;
+            strand.at[1] += (strand.at[0] - strand.at[1]) * pull;
+            strand.at[1]
+        }).collect()
     }
 }
 
@@ -120,6 +185,28 @@ mod tests {
             let sweep = walk(step, |t| t.min(1.0));
             let lag = 1.0 - sweep[(1.0 / step) as usize];
             assert!(lag < 0.06, "motion lags at {step}: {lag}");
+        }
+    }
+
+    #[test]
+    fn flow_never_twitches() {
+        for step in [1.0 / 60.0, 1.0 / 30.0, 1.0 / 16.0] {
+            for noise in [0.02, 0.2] {
+                let mut flow = Flow::new(vec![Band { still: 0.6, quick: 3.2 }], [0].into_iter());
+                let mut dice = 1u32;
+                let mut way = |time: f32, rise: f32| -> Vec<f32> {
+                    (0..(time / step) as usize).map(|_| {
+                        dice = dice.wrapping_mul(1664525).wrapping_add(1013904223);
+                        flow.next(&[rise + noise * ((dice >> 16) as f32 / 32768.0 - 1.0)], step)[0]
+                    }).collect()
+                };
+                let calm = way(12.0, 0.0);
+                let jump = |list: &[f32]| list.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+                assert!(jump(&calm[calm.len() / 2..]) < noise * 0.6 * (step * 30.0), "shakes at {step}: {}", jump(&calm[calm.len() / 2..]) / noise);
+                let raised = way(1.0, 1.0);
+                assert!(jump(&raised) < 0.6 * (step * 30.0).min(1.0) + noise, "leaps at {step}: {}", jump(&raised));
+                assert!(raised[(0.25 / step) as usize] > 0.8, "sleeps at {step}: {}", raised[(0.25 / step) as usize]);
+            }
         }
     }
 

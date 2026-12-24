@@ -1,4 +1,4 @@
-use crate::{body::Body, contact::smoothstep, face::{Marks, Person, Reader}, hands::Hand, mimic::{Mimic, Sides}, sigrid::Pose, stage::{HIGH as TALL, WIDE as BROAD}, steady::{Noise, Steady, Steady3, Spring}, tongue::Tongue};
+use crate::{body::Body, contact::smoothstep, face::{Marks, Person, Reader}, hands::Hand, mimic::{MOUTH as LIPS, Mimic, Sides}, sigrid::Pose, stage::{HIGH as TALL, WIDE as BROAD}, steady::{Flow, Noise, Steady, Steady3, Spring}, tongue::Tongue};
 use glam::{DVec2, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -14,7 +14,7 @@ const SLIT: f32 = 0.55;
 const BLINK: [f32; 2] = [0.28, 0.48];
 const DROWSY: [f32; 2] = [0.40, 0.60];
 const WAKING: f32 = 4.0;
-const GAINS: [(&str, f32, f32); 5] = [("frown", 1.45, MOST), ("browDownL", 3.4, 2.8), ("browDownR", 3.4, 2.8), ("browInner", 2.0, 1.8), ("sneer", 1.2, MOST)];
+const GAINS: [(&str, f32, f32); 5] = [("frown", 1.45, MOST), ("browDownL", 5.0, 2.8), ("browDownR", 5.0, 2.8), ("browInner", 2.0, 1.8), ("sneer", 1.2, MOST)];
 const MOUTH: [&str; 18] = ["jaw", "close", "press", "pucker", "funnel", "stretch", "frown", "dimple", "upperUp", "lowerDown", "roll", "rollUp", "shrug", "chin", "shift", "puff", "smileL", "smileR"];
 const BORDER: f64 = 14.0;
 const PINCH: [f32; 3] = [0.26, 0.13, 0.12];
@@ -22,13 +22,14 @@ const WIDE: [f32; 2] = [1.18, 1.75];
 const WINK: [f32; 2] = [0.28, 0.60];
 const APART: [f32; 2] = [0.22, 0.42];
 const HAZE: [f32; 2] = [0.014, 0.022];
-const SIDEWAYS: [f32; 2] = [24.0, 38.0];
+const SIDEWAYS: [f32; 2] = [14.0, 28.0];
 const FREE: [&str; 4] = ["shift", "blink", "tongueLift", "tongueSide"];
 const FAINT: f32 = 0.008;
 const TURN: [f32; 3] = [48.0, 27.0, 24.0];
 const SLACK: f32 = 0.10;
 const NECK: f32 = 0.30;
-const FACE: Noise = Noise { floor: 0.6, size: 0.04 };
+const KNEE: f32 = 0.0375;
+const PAIRED: f32 = 0.5;
 const LID: Noise = Noise { floor: 0.8, size: 0.06 };
 const EYE: Noise = Noise { floor: 0.35, size: 0.018 };
 const HEAD: [Noise; 5] = [Noise { floor: 0.5, size: 0.40 }, Noise { floor: 0.5, size: 0.40 }, Noise { floor: 0.5, size: 0.19 }, Noise { floor: 0.5, size: 0.0015 }, Noise { floor: 0.5, size: 0.006 }];
@@ -79,6 +80,8 @@ pub struct Puppet {
     most: Vec<f32>,
     mouth: Vec<usize>,
     awake: Sides,
+    skew: [f32; 5],
+    scowl: [usize; 2],
     split: Vec<Option<usize>>,
     free: Vec<bool>,
     at: Names,
@@ -93,7 +96,7 @@ pub struct Puppet {
     turns: f32,
     absent: f32,
     rest: Rest,
-    steady: Vec<[Steady; 2]>,
+    lips: Flow,
     steady_lids: [Steady; 2],
     steady_wide: [Steady; 2],
     steady_gaze: [Steady; 2],
@@ -136,6 +139,8 @@ impl Puppet {
             most: shapes.iter().map(|s| GAINS.iter().find(|(name, ..)| name == s).map_or(MOST, |(_, _, most)| *most)).collect(),
             mouth: MOUTH.iter().map(|name| id(name)).collect(),
             awake: [0.0; 2],
+            skew: [0.0; 5],
+            scowl: ["browDownL", "browDownR"].map(id),
             gaps: GAPS.iter().map(|&(name, gain)| (id(name), gain)).collect(),
             split,
             free: shapes.iter().map(|s| FREE.contains(&s.as_str())).collect(),
@@ -151,7 +156,7 @@ impl Puppet {
             turns: 0.0,
             absent: f32::MAX,
             rest: Rest::default(),
-            steady: vec![[Steady::default(); 2]; count],
+            lips: Flow::new(vec![LIPS], [0, 0].into_iter()),
             steady_lids: Default::default(),
             steady_wide: Default::default(),
             steady_gaze: Default::default(),
@@ -203,16 +208,21 @@ impl Puppet {
         let slow = |noise: Noise| noise.thick(dim);
         let moved: [f32; 8] = std::array::from_fn(|i| now[i] - calm[i]);
 
-        let mut goal = self.mimic.read(reader, person, marks, Vec2::new(BROAD as f32, TALL as f32), dt);
-        goal.as_flattened_mut().iter_mut().for_each(|v| *v *= LOUD);
-        for &(shape, gain) in &self.gains {
-            goal[shape].iter_mut().for_each(|v| *v *= gain);
+        let mut goal = self.mimic.read(reader, person, marks, Vec2::new(BROAD as f32, TALL as f32), dim, dt);
+        let least = self.scowl.map(|shape| goal[shape][0]).into_iter().fold(f32::MAX, f32::min);
+        for shape in self.scowl {
+            goal[shape].iter_mut().for_each(|v| *v += (least - *v) * PAIRED);
         }
+        for &(shape, gain) in &self.gains {
+            goal[shape].iter_mut().for_each(|v| *v *= gain * v.powi(2) / (v.powi(2) + (KNEE * (gain - 1.0)).powi(2)));
+        }
+        goal.as_flattened_mut().iter_mut().for_each(|v| *v *= LOUD);
         let shown = reader.shown(marks, hands, DVec2::new(BROAD as f64, TALL as f64), BORDER) as f32;
+        let [lips, shown] = self.lips.next(&[open.lips, shown], dt * dim)[..] else { unreachable!() };
         for &shape in &self.mouth {
             goal[shape].iter_mut().for_each(|v| *v *= shown);
         }
-        let lips = open.lips * shown;
+        let lips = lips * shown;
         let middle = |list: &[Sides], shape: usize| list[shape][0].midpoint(list[shape][1]);
         goal[self.at.jaw] = [middle(&goal, self.at.jaw); 2];
         goal[self.at.shift] = [middle(&goal, self.at.shift); 2];
@@ -227,17 +237,23 @@ impl Puppet {
             goal[self.at.lower].iter_mut().for_each(|v| *v += (lack * 0.12 / 6.0).min(0.4));
             goal[self.at.upper].iter_mut().for_each(|v| *v += (lack * 0.08 / 7.9).min(0.3));
         }
-        for ((goal, steady), &most) in goal.iter_mut().zip(&mut self.steady).zip(&self.most) {
-            for side in 0..2 {
-                goal[side] = steady[side].next(goal[side].clamp(-most, most), slow(FACE), dt);
-            }
+        for (goal, &most) in goal.iter_mut().zip(&self.most) {
+            goal.iter_mut().for_each(|v| *v = v.clamp(-most, most));
         }
         self.goal = goal;
 
+        let veiled = reader.veiled(marks, hands, BORDER);
+        let lids: Sides = std::array::from_fn(|side| {
+            let other = lids[1 - side] + (self.awake[side] - lids[1 - side]) * veiled[1 - side];
+            lids[side] + (other - lids[side]) * veiled[side]
+        });
         let side_on = smoothstep(sway.abs().to_degrees(), SIDEWAYS[0], SIDEWAYS[1]);
         let near = lids[usize::from(sway > 0.0)];
         let lids = lids.map(|lid| lid * (1.0 - side_on) + near * side_on);
-        let alone = smoothstep((lids[0] - lids[1]).abs(), APART[0], APART[1]) * (1.0 - smoothstep(marks.haze(), HAZE[0], HAZE[1]));
+        self.skew.rotate_left(1);
+        self.skew[4] = lids[0] - lids[1];
+        let skew = crate::face::middle(self.skew.iter().map(|&v| f64::from(v))) as f32;
+        let alone = smoothstep(skew.abs(), APART[0], APART[1]) * (1.0 - smoothstep(marks.haze(), HAZE[0], HAZE[1]));
         let lids = lids.map(|lid| lid * alone + lids[0].midpoint(lids[1]) * (1.0 - alone));
         for side in 0..2 {
             let (own, other) = (lids[side], lids[1 - side]);

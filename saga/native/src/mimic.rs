@@ -1,4 +1,4 @@
-use crate::face::{Marks, Person, Reader, floats, middle};
+use crate::{face::{Marks, Person, Reader, floats, middle, solve}, steady::{Band, Flow}};
 use anyhow::Result;
 use glam::{DVec2, DVec3, Vec2};
 use serde::Deserialize;
@@ -10,12 +10,16 @@ const RIDGE: f64 = 0.05;
 const RIDGES: [(&str, f64); 6] = [("press", 0.5), ("puff", 0.6), ("close", 8.0), ("stretch", 0.35), ("shrug", 0.15), ("cheek", 0.15)];
 const BOTH_WAYS: &str = "shift";
 const MOST: f64 = 1.5;
-const TETHER: f64 = 0.06;
 const BLUR: f64 = 2.0;
 const EDGE: f64 = 6.0;
 const LEARN: f32 = 12.0;
 const HABIT: f64 = 3.0;
 const ROUNDS: usize = 24;
+const BROWS: Band = Band { still: 0.6, quick: 3.2 };
+const SMILE: Band = Band { still: 0.6, quick: 4.0 };
+pub const MOUTH: Band = Band { still: 1.0, quick: 5.0 };
+const BANDS: [Band; 4] = [BROWS, SMILE, MOUTH, BROWS];
+const GROUPS: [(&str, usize); 13] = [("brow", 0), ("squint", 1), ("cheek", 1), ("smile", 1), ("sneer", 1), ("dimple", 1), ("frown", 3), ("chin", 3), ("shrug", 3), ("puff", 3), ("stretch", 3), ("roll", 3), ("pucker", 3)];
 
 #[derive(Deserialize)]
 struct Names {
@@ -35,6 +39,7 @@ pub struct Mimic {
     trust: Vec<f64>,
     ways: Vec<Vec<DVec3>>,
     columns: Vec<Column>,
+    flow: Flow,
     at: Vec<f64>,
     habit: Vec<DVec2>,
     seen: Vec<Vec<DVec2>>,
@@ -57,8 +62,10 @@ impl Mimic {
                 least: if name == BOTH_WAYS { -MOST } else { 0.0 },
             })
             .collect();
+        let groups = names.shapes.iter().map(|(name, _)| GROUPS.iter().find(|(own, _)| name.starts_with(own)).map_or(2, |(_, group)| *group));
+        let flow = Flow::new(BANDS.to_vec(), groups);
         let ways = ways.chunks_exact(3 * columns.len()).map(|row| row.chunks_exact(3).map(DVec3::from_slice).collect()).collect();
-        Ok(Self { trust: trust.to_vec(), ways, at: vec![0.0; columns.len()], habit: vec![DVec2::ZERO; names.marks.len()], seen: vec![vec![]; names.marks.len()], age: 0.0, count: shapes.len(), marks: names.marks, columns })
+        Ok(Self { trust: trust.to_vec(), ways, flow, at: vec![0.0; columns.len()], habit: vec![DVec2::ZERO; names.marks.len()], seen: vec![vec![]; names.marks.len()], age: 0.0, count: shapes.len(), marks: names.marks, columns })
     }
 
     pub fn calm(&mut self) {
@@ -76,7 +83,7 @@ impl Mimic {
         }
     }
 
-    pub fn read(&mut self, reader: &Reader, person: &Person, marks: &Marks, size: Vec2, dt: f32) -> Vec<Sides> {
+    pub fn read(&mut self, reader: &Reader, person: &Person, marks: &Marks, size: Vec2, clear: f32, dt: f32) -> Vec<Sides> {
         let edge = size.as_dvec2() - EDGE;
         let drifts: Vec<_> = self
             .marks
@@ -110,8 +117,13 @@ impl Mimic {
             }
         }
         for (i, column) in self.columns.iter().enumerate() {
-            left[i * count + i] += column.ridge + TETHER;
-            right[i] += TETHER * self.at[i];
+            left[i * count + i] += column.ridge;
+        }
+        solve(&mut left.clone(), &mut right, count, 1);
+        let seen: Vec<f32> = right.iter().map(|&v| v as f32).collect();
+        let smooth = self.flow.next(&seen, dt * clear);
+        for (row, right) in left.chunks_exact(count).zip(&mut right) {
+            *right = row.iter().zip(&smooth).map(|(a, &b)| a * f64::from(b)).sum();
         }
         for _ in 0..ROUNDS {
             for (i, column) in self.columns.iter().enumerate() {

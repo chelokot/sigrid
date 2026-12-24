@@ -5,6 +5,7 @@ const APART: f32 = 1.0;
 const WORST: usize = 12;
 const SPAN: f32 = 0.5;
 const STALL: f32 = 100.0;
+const LEAP: f32 = 0.5;
 const SMOOTH: [f32; 7] = [-2.0 / 21.0, 3.0 / 21.0, 6.0 / 21.0, 7.0 / 21.0, 6.0 / 21.0, 3.0 / 21.0, -2.0 / 21.0];
 const REST: usize = 21;
 
@@ -102,6 +103,15 @@ impl Signs {
         list
     }
 
+    fn leaps(&self) -> Vec<(f32, f32, &str)> {
+        let columns = self.columns(KINDS.last().unwrap());
+        let time: Vec<f32> = self.column("time").collect();
+        self.rows.windows(2).zip(&time[1..]).filter_map(|(rows, &at)| {
+            let (leap, name) = columns.iter().map(|&(i, _)| ((rows[1][i] - rows[0][i]).abs(), self.names[i].as_str())).max_by(|a, b| a.0.total_cmp(&b.0))?;
+            (leap > LEAP).then_some((at, leap, name))
+        }).collect()
+    }
+
     pub fn wrongs(&self) -> Vec<Wrong> {
         let time: Vec<f32> = self.column("time").collect();
         let mut heavy: Vec<Wrong> = vec![];
@@ -124,6 +134,7 @@ impl Signs {
         }
         heavy.extend(self.column("clear").zip(&time).filter(|(clear, _)| *clear < 0.5).map(|(_, &at)| Wrong { at, score: 8.0, what: "рука входит в тело".into() }));
         heavy.extend(self.column("step").zip(&time).filter(|(step, _)| *step * 1000.0 > STALL).map(|(step, &at)| Wrong { at, score: step * 50.0, what: format!("замерла на {:.0} мс", step * 1000.0) }));
+        heavy.extend(self.leaps().into_iter().map(|(at, leap, name)| Wrong { at, score: leap / LEAP, what: format!("скачет мимика: {name} на {:.0} % за кадр", leap * 100.0) }));
         heavy.sort_by(|a, b| b.score.total_cmp(&a.score));
         let mut kept: Vec<Wrong> = vec![];
         for wrong in heavy {
@@ -154,6 +165,7 @@ impl Signs {
             let mean = list.iter().sum::<f32>() / list.len().max(1) as f32;
             line(format!("{:10} {:9.3} {:9.2} {:9.2} {:9.2}  {} {}", kind.name, self.rest(kind), mean, part(&mut list, 0.95), part(&mut list, 0.99), kind.fine, kind.unit));
         }
+        line(format!("скачков мимики больше {:.0} % за кадр: {}", LEAP * 100.0, self.leaps().len()));
         for (name, what) in [("face", "лицо"), ("handL", "левая рука"), ("handR", "правая рука")] {
             let seen: Vec<bool> = self.column(name).map(|v| v > 0.5).collect();
             let lost = seen.windows(2).filter(|w| w[0] && !w[1]).count();
